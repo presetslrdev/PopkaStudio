@@ -1931,6 +1931,45 @@ def _pcmon_mod():
     return pc_monitor
 
 
+def project_has_pcmon(project):
+    if not isinstance(project, dict):
+        return False
+    for scr in project.get("screens") or ():
+        for layer in scr.get("layers") or ():
+            if layer.get("type") == "pcmon" and not layer.get("hidden"):
+                return True
+    return False
+
+
+def pcmon_autostart_get():
+    if not WINDOWS:
+        return False
+    try:
+        import winreg  # type: ignore
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+            val, _ = winreg.QueryValueEx(k, "PopkaPcMonitor")
+            return bool(val)
+    except OSError:
+        return False
+
+
+def pcmon_autostart_set(enabled):
+    if not WINDOWS:
+        return False
+    import winreg  # type: ignore
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as k:
+        if enabled:
+            pyw = os.path.join(os.path.dirname(PY), "pythonw.exe")
+            exe = pyw if os.path.isfile(pyw) else PY
+            script = os.path.join(ROOT, "tools", "pc_monitor.py")
+            winreg.SetValueEx(k, "PopkaPcMonitor", 0, winreg.REG_SZ, f'"{exe}" "{script}"')
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteValue(k, "PopkaPcMonitor")
+    return pcmon_autostart_get()
+
+
 class PcMonitorLink:
     """Streams PC temperatures and fan speeds over USB Serial without contending with LiveLink or Load/Check."""
 
@@ -1954,6 +1993,7 @@ class PcMonitorLink:
                 "source": self.last_snap.source if self.last_snap else self.source,
                 "snapshot": self.last_snap.to_dict() if self.last_snap else None,
                 "line": self.last_line.strip(),
+                "autostart": pcmon_autostart_get(),
             }
 
     @contextlib.contextmanager
@@ -4111,6 +4151,8 @@ def flash_steps(project, port, meta=None):
         except Exception as e:  # noqa: BLE001 — the firmware is on the board; only the time is late
             job_log(f"Time: not set ({e})")
         job_set(state="done", step=f"On the board in {time.time() - t0:.0f} s", progress=100)
+        if project_has_pcmon(project):
+            pcmon.set(True, port)
     except Exception as e:  # noqa: BLE001 — anything goes to the page
         job_log(str(e))
         with job_lock:
@@ -4601,10 +4643,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 project = data.get("project") if isinstance(data.get("project"), dict) else None
                 port = str(data.get("port") or "")  # (a watch on Wi-Fi — "wifi:<MAC>": Live over Wi-Fi, as a Load)
                 return self.send(200, live.set(bool(data.get("on")), port, project))
-            if url.path == "/api/pcmon":  # control {"on", "port", "source"} or PhoneBox webhook {"cpuTemp", ...}
+            if url.path == "/api/pcmon":  # control {"on", "port", "source", "autostart"} or PhoneBox webhook {"cpuTemp", ...}
                 if any(k in data for k in ("cpuTemp", "gpuTemp", "cpu_c", "gpu_c", "fans", "sensors", "Children")):
                     return self.send(200, pcmon.ingest_webhook(data))
-                return self.send(200, pcmon.set(bool(data.get("on")), str(data.get("port") or ""), str(data.get("source") or "auto")))
+                if "autostart" in data:
+                    pcmon_autostart_set(bool(data["autostart"]))
+                if "on" in data or "port" in data or "source" in data:
+                    return self.send(200, pcmon.set(
+                        bool(data.get("on", pcmon.on)),
+                        str(data.get("port") or ""),
+                        str(data.get("source") or pcmon.source),
+                    ))
+                return self.send(200, pcmon.status())
             if url.path == "/api/check":  # {"port"} — what the board is (it restarts; nothing written)
                 port = data.get("port") or next((p["port"] for p in usb_ports()), "")
                 if port.startswith("wifi:"):
@@ -4792,6 +4842,14 @@ def main():
             address_family = socket.AF_INET6
         with contextlib.suppress(OSError):
             threading.Thread(target=Server6(("::1", PORT), Handler).serve_forever, daemon=True).start()
+    # Auto-start PC Monitor streaming if any saved project uses PC Monitor (no manual script needed)
+    with contextlib.suppress(OSError):
+        for pfile in glob.glob(os.path.join(PROJECTS, "*.json")):
+            with contextlib.suppress(OSError, ValueError):
+                with open(pfile, encoding="utf-8") as pf:
+                    if project_has_pcmon(json.load(pf)):
+                        pcmon.set(True)
+                        break
     print(f"PopkaStudio: http://localhost:{PORT}  (Ctrl+C — stop)", flush=True)
     try:
         server.serve_forever()

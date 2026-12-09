@@ -1729,6 +1729,36 @@ function layerProps(stage, l) {
   } else if (l.type === 'display' || l.type === 'battery' || l.type === 'music' || l.type === 'recorder' || l.type === 'radio' || l.type === 'charge' || KINDS[l.type]?.game
     || l.type === 'rbrowse' || l.type === 'rfolder' || l.type === 'rvolume') {
     // (HaloWatch's screen as it is: nothing to set)
+  } else if (l.type === 'pcmon') {
+    const statusEl = h('div', { class: 'hint' }, 'Connecting to PC sensors…');
+    const srcChoices = [['auto', 'Auto (PhoneBox / LHM / GPU)'], ['phonebox', 'PhoneBox'], ['lhm', 'LibreHardwareMonitor'], ['nvidia', 'NVIDIA']];
+    const renderStatus = (d) => {
+      if (!d) return;
+      const s = d.snapshot;
+      if (s && (s.cpu_c >= 0 || s.gpu_c >= 0 || (s.fans && s.fans.length))) {
+        const cpu = s.cpu_c >= 0 ? `CPU ${s.cpu_c}°` : 'CPU —';
+        const gpu = s.gpu_c >= 0 ? `GPU ${s.gpu_c}°` : 'GPU —';
+        const fans = (s.fans || []).map((f) => `${f.name} ${f.rpm >= 0 ? `${f.rpm} RPM` : `${f.pct}%`}`).join(', ');
+        statusEl.textContent = `${cpu} · ${gpu}${fans ? ` · ${fans}` : ''} (${d.source || 'auto'})`;
+      } else {
+        statusEl.textContent = d.on ? `Active (${d.source || 'auto'}) — waiting for sensors` : 'Paused';
+      }
+    };
+    const sendRow = h('div', { class: 'switch-row' }, h('label', {}, 'Send to board'));
+    const autoRow = h('div', { class: 'switch-row' }, h('label', {}, 'Run at Windows startup'));
+    const postPcmon = (body) => fetch('/api/pcmon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then(renderStatus).catch(() => {});
+    fetch('/api/pcmon').then((r) => r.json()).then((d) => {
+      if (!d.on) postPcmon({ on: true });  // auto-start streaming when PC Monitor is in the project
+      else renderStatus(d);
+      sendRow.appendChild(toggle(true, (v) => postPcmon({ on: v }), 'Send to board'));
+      autoRow.appendChild(toggle(!!d.autostart, (v) => postPcmon({ autostart: v }), 'Run at Windows startup'));
+    }).catch(() => {});
+    groups.push(h('div', { class: 'group' }, h('h3', {}, 'PC Monitor'),
+      sendRow,
+      choice('Source', 'auto', srcChoices, (v) => postPcmon({ source: v })),
+      autoRow,
+      statusEl));
   } else if (l.type === 'pomodoro') {  // the watch's starting settings (pomodoro.h: its Settings change them there)
     const mins = (label, prop, max) => slider(label, () => l[prop], (v, k) => upd(prop)(Math.round(v), k), { min: 1, max, unit: 'min', key: prop, wide: true });
     const sw = (label, prop) => h('div', { class: 'switch-row' }, h('label', {}, label),

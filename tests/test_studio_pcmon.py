@@ -65,6 +65,13 @@ class TestStudioPcMon(unittest.TestCase):
         self.assertEqual(res["snapshot"]["gpu_c"], 68)
         self.assertEqual(res["source"], "phonebox")
         self.assertTrue(res["line"].startswith("pc 61 68 42 80 1 CPU:1500:60 "))
+        self.assertIn("autostart", res)
+
+    def test_project_has_pcmon_helper(self):
+        proj = studio.halowatch_project()
+        self.assertFalse(studio.project_has_pcmon(proj))
+        proj["screens"].append({"id": "pcmon_scr", "name": "PC Monitor", "layers": [{"id": "p1", "type": "pcmon"}]})
+        self.assertTrue(studio.project_has_pcmon(proj))
 
 
 if __name__ == "__main__":
