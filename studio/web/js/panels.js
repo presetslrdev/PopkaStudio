@@ -1839,11 +1839,21 @@ function layerProps(stage, l) {
 // computer (over USB after Flash), the zone, 12 or 24 hours. Wi-Fi picked — the Wi-Fi window (wifi.js): the networks
 // the board sees, a password, Save — and only then Wi-Fi is on
 const TIMED = new Set(['date', 'clock', 'arc']);
+function zoneOptions() {
+  const mins = -new Date().getTimezoneOffset();
+  const sign = mins >= 0 ? '+' : '-';
+  const ah = Math.floor(Math.abs(mins) / 60), am = Math.abs(mins) % 60;
+  const utc = am ? `UTC${sign}${ah}:${String(am).padStart(2, '0')}` : `UTC${sign}${ah}`;
+  return ZONES.map(([n]) => [n, n === 'Auto' ? `Auto (${utc})` : n]);
+}
+function sendBoardDisplay(body) {
+  fetch('/api/board/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+}
 function timeGroup() {
   return h('div', { class: 'group' }, h('h3', {}, 'Time'),
     segmented('From', () => (fnOf('wifi').on ? 'wifi' : 'computer'), [['wifi', 'Wi-Fi'], ['computer', 'Computer']],
       (v) => (v === 'wifi' ? openWifi() : setFn('wifi', { on: false }, { structure: true }))),
-    choice('Zone', timeOf().zone, ZONES.map(([n]) => [n, n]), (v) => setTime({ zone: v })),
+    choice('Zone', timeOf().zone, zoneOptions(), (v) => { setTime({ zone: v }); sendBoardDisplay({ zone: v }); }),
     segmented('Clock', () => (timeOf().h24 ? '24' : '12'), [['12', '12 h'], ['24', '24 h']], (v) => setTime({ h24: v === '24' })));
 }
 
@@ -2063,7 +2073,6 @@ function fnProps(id) {
   }
   if (id === 'screen') {
     let brightTimer = null;
-    const sendDisplay = (body) => fetch('/api/board/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
     return [head(ICON.display, 'Display', 'Screen'),
       h('div', { class: 'group' },
         slider('Brightness', () => Math.round((fnOf('screen').bright ?? 180) * 100 / 255),
@@ -2071,13 +2080,18 @@ function fnProps(id) {
             const bright = Math.max(5, Math.min(255, Math.round(v * 255 / 100)));
             setFn('screen', { bright, on: true }, { key });
             clearTimeout(brightTimer);
-            brightTimer = setTimeout(() => sendDisplay({ bright }), 80);
+            brightTimer = setTimeout(() => sendBoardDisplay({ bright }), 80);
           }, { min: 5, max: 100, unit: '%', key: 'scr-bright', wide: true }),
         h('div', { class: 'switch-row' }, h('label', {}, 'Rotate 180°'),
           toggle(!!fnOf('screen').rot180, (v) => {
             set({ rot180: v, on: true });
-            sendDisplay({ rot180: v });
+            sendBoardDisplay({ rot180: v });
           }, 'Rotate 180°')),
+        choice('Time zone', timeOf().zone, zoneOptions(), (v) => {
+          setTime({ zone: v });
+          sendBoardDisplay({ zone: v });
+        }),
+        segmented('Clock', () => (timeOf().h24 ? '24' : '12'), [['12', '12 h'], ['24', '24 h']], (v) => setTime({ h24: v === '24' })),
         h('div', { class: 'wifi-note' }, 'Applied live over USB and saved into firmware on Load.'))];
   }
   if (id === 'rx') {
