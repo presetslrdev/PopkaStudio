@@ -37,6 +37,7 @@ class TestStudioPcMon(unittest.TestCase):
             self.assertIn("#define FN_PCMON 1", layers_h)
             self.assertIn("FL_PCMON", layers_h)
             self.assertIn("gl_pc_n44", halo_conf)
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "pcmon.h")))
 
     def test_write_sketch_omits_fn_pcmon_when_unused(self):
         proj = studio.halowatch_project()

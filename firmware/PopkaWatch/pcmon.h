@@ -112,6 +112,19 @@ static const char *pcmon_card_sub_str() {
   return pcmon_card_sub(pc_card_s, sizeof pc_card_s);
 }
 
+static void pcmon_wide_val(char *out, int n) {
+  PcState s;
+  pc_snapshot_read(s);
+  if (pc_is_stale(s)) {
+    snprintf(out, n, "\xE2\x80\x94");
+    return;
+  }
+  if (s.cpu_c >= 0 && s.gpu_c >= 0) snprintf(out, n, "%d\xC2\xB0 %d\xC2\xB0", s.cpu_c, s.gpu_c);
+  else if (s.cpu_c >= 0) snprintf(out, n, "%d\xC2\xB0", s.cpu_c);
+  else if (s.gpu_c >= 0) snprintf(out, n, "%d\xC2\xB0", s.gpu_c);
+  else snprintf(out, n, "\xE2\x80\x94");
+}
+
 static void pcmon_cmd(const char *a) {
   while (*a == ' ') a++;
   if (*a == '?') {
@@ -125,15 +138,27 @@ static void pcmon_cmd(const char *a) {
   if (!sum_at || sum_at <= a) return;
   unsigned sum = 0;
   for (const char *c = a; c < sum_at; c++) sum += (uint8_t)*c;
-  if ((sum & 255u) != strtoul(sum_at + 1, nullptr, 16)) return;
+  char *sum_end = nullptr;
+  const unsigned long parsed_sum = strtoul(sum_at + 1, &sum_end, 16);
+  if (sum_end == sum_at + 1 || (*sum_end && *sum_end != ' ' && *sum_end != '\r' && *sum_end != '\n')) return;
+  if ((sum & 255u) != parsed_sum) return;
 
   char *e = nullptr;
-  const long cpu_c = strtol(a, &e, 10);
-  if (e == a) return;
-  const long gpu_c = strtol(e, &e, 10);
-  const long cpu_l = strtol(e, &e, 10);
-  const long gpu_l = strtol(e, &e, 10);
-  long fan_n = strtol(e, &e, 10);
+  const char *cur = a;
+  const long cpu_c = strtol(cur, &e, 10);
+  if (e == cur) return;
+  cur = e;
+  const long gpu_c = strtol(cur, &e, 10);
+  if (e == cur) return;
+  cur = e;
+  const long cpu_l = strtol(cur, &e, 10);
+  if (e == cur) return;
+  cur = e;
+  const long gpu_l = strtol(cur, &e, 10);
+  if (e == cur) return;
+  cur = e;
+  long fan_n = strtol(cur, &e, 10);
+  if (e == cur) return;
   if (fan_n < 0) fan_n = 0;
   if (fan_n > PC_MAX_FANS) fan_n = PC_MAX_FANS;
 
@@ -148,22 +173,24 @@ static void pcmon_cmd(const char *a) {
   for (int i = 0; i < fan_n && p < sum_at; i++) {
     while (p < sum_at && *p == ' ') p++;
     if (p >= sum_at) break;
-    const char *c1 = (const char *)memchr(p, ':', (size_t)(sum_at - p));
-    if (!c1) break;
-    const char *c2 = (const char *)memchr(c1 + 1, ':', (size_t)(sum_at - (c1 + 1)));
-    if (!c2) break;
+    const char *tok_end = (const char *)memchr(p, ' ', (size_t)(sum_at - p));
+    if (!tok_end) tok_end = sum_at;
+    const char *c1 = (const char *)memchr(p, ':', (size_t)(tok_end - p));
+    if (!c1) { p = tok_end; continue; }
+    const char *c2 = (const char *)memchr(c1 + 1, ':', (size_t)(tok_end - (c1 + 1)));
+    if (!c2) { p = tok_end; continue; }
     PcFan &f = next.fans[next.fan_n];
     int nl = (int)(c1 - p);
     if (nl > (int)sizeof(f.name) - 1) nl = (int)sizeof(f.name) - 1;
     memcpy(f.name, p, nl);
     f.name[nl] = 0;
-    const long rpm = strtol(c1 + 1, nullptr, 10);
-    char *after = nullptr;
-    const long pct = strtol(c2 + 1, &after, 10);
-    f.rpm = (rpm >= 0 && rpm <= 30000) ? (int16_t)rpm : -1;
-    f.pct = (pct >= 0 && pct <= 100) ? (int8_t)pct : -1;
+    char *rpm_end = nullptr, *pct_end = nullptr;
+    const long rpm = (c2 > c1 + 1) ? strtol(c1 + 1, &rpm_end, 10) : -1;
+    const long pct = (tok_end > c2 + 1) ? strtol(c2 + 1, &pct_end, 10) : -1;
+    f.rpm = (rpm_end && rpm_end == c2 && rpm >= 0 && rpm <= 30000) ? (int16_t)rpm : -1;
+    f.pct = (pct_end && pct_end == tok_end && pct >= 0 && pct <= 100) ? (int8_t)pct : -1;
     next.fan_n++;
-    p = after ? after : sum_at;
+    p = tok_end;
   }
   next.rx_ms = halo_ms();
   next.has_data = true;
@@ -232,21 +259,21 @@ static void pcmon_update(float dt) {
 }
 
 static HaloItem &pc_shape(int kind, float x, float y, float w, float h, float r, uint32_t c) {
-  HaloItem &it = pc_it[pc_n++];
+  HaloItem &it = pc_it[pc_n < PC_IT ? pc_n++ : PC_IT - 1];
   it.kind = kind, it.x = x, it.y = y, it.w = w, it.h = h, it.r = r, it.scale = 1, it.color = c, it.alpha = 1;
   it.on_black = true, it.on = nullptr;
   return it;
 }
 
 static HaloItem &pc_arc(float r, float w, float a0, float a1, uint32_t c) {
-  HaloItem &it = pc_it[pc_n++];
+  HaloItem &it = pc_it[pc_n < PC_IT ? pc_n++ : PC_IT - 1];
   it.kind = HI_ARC, it.x = CX, it.y = CY, it.r = r, it.w = w, it.scale = 1, it.a0 = a0, it.a1 = a1;
   it.color = c, it.alpha = a1 > a0 + 0.005f ? 1.0f : 0.0f, it.on_black = true, it.on = nullptr;
   return it;
 }
 
 static HaloItem &pc_text(const HaloFont &f, const char *s, float mid, int align, float x, float y, uint32_t c, const HaloItem *on) {
-  HaloItem &it = pc_it[pc_n++];
+  HaloItem &it = pc_it[pc_n < PC_IT ? pc_n++ : PC_IT - 1];
   gl_text_mid(it, f, s, mid, x, y, 1, c, 1, on);
   it.align = align, it.on_black = on == &halo_black;
   return it;
@@ -280,10 +307,11 @@ static void pc_format_strings(const PcState &s, bool stale) {
 
   for (int i = 0; i < s.fan_n && i < PC_MAX_FANS; i++) {
     const PcFan &fn = s.fans[i];
-    if (fn.rpm >= 0) snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "%d RPM", fn.rpm);
-    else snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "—");
-    if (fn.pct >= 0) snprintf(pc_fan_pct_s[i], sizeof pc_fan_pct_s[i], "%d%%", fn.pct);
-    else pc_fan_pct_s[i][0] = 0;
+    if (fn.rpm >= 0 && fn.pct >= 0) snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "%d \xC2\xB7 %d%%", fn.rpm, fn.pct);
+    else if (fn.rpm >= 0) snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "%d RPM", fn.rpm);
+    else if (fn.pct >= 0) snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "%d%%", fn.pct);
+    else snprintf(pc_fan_val_s[i], sizeof pc_fan_val_s[i], "\xE2\x80\x94");
+    pc_fan_pct_s[i][0] = 0;
   }
 }
 
@@ -348,26 +376,31 @@ static void pcmon_layout(const HaloView &view) {
   pc_shape(HI_CIRCLE, CX - ROUND(8.0f), ROUND(402.0f), 0, 0, ROUND(4.0f), pc_page == 0 ? PC_TEXT : PC_TRACK);
   pc_shape(HI_CIRCLE, CX + ROUND(8.0f), ROUND(402.0f), 0, 0, ROUND(4.0f), pc_page == 1 ? PC_TEXT : PC_TRACK);
 #else
-  // Rectangular / square boards: combined Temps + Fans layout
-  const float pad = 28.0f, bw = W - pad * 2.0f;
-  pc_text(gl_title, "PC Monitor", pc_mid_title, 0, pad, 52.0f, PC_TEXT, &halo_black);
-  if (stale) pc_text(gl_t20, "Waiting for PC", pc_mid_20, 2, W - pad, 54.0f, PC_DIM, &halo_black);
+  // Rectangular / square boards: combined Temps + Fans layout (safe corner clearance on HALO_WATCH)
+#if defined(HALO_WATCH) || defined(HALO_WATCH_WIDE)
+  const float pad = 42.0f, top_y = 80.0f;
+#else
+  const float pad = 28.0f, top_y = 52.0f;
+#endif
+  const float bw = W - pad * 2.0f;
+  pc_text(gl_title, "PC Monitor", pc_mid_title, 0, pad, top_y, PC_TEXT, &halo_black);
+  if (stale) pc_text(gl_t20, "Waiting for PC", pc_mid_20, 2, W - pad, top_y + 2.0f, PC_DIM, &halo_black);
 
-  const float cw = (bw - 14.0f) / 2.0f, ch = 108.0f, cy = 148.0f;
+  const float cw = (bw - 14.0f) / 2.0f, ch = 104.0f, cy = top_y + 88.0f;
   HaloItem &cc = pc_shape(HI_RRECT, pad + cw / 2.0f, cy, cw, ch, 22.0f, PC_SURF);
-  pc_text(gl_t20, "CPU", pc_mid_20, 0, pad + 18.0f, cy - 28.0f, PC_DIM, &cc);
-  pc_text(gl_t20, pc_cpul_s, pc_mid_20, 2, pad + cw - 18.0f, cy - 28.0f, PC_DIM, &cc);
-  pc_text(gl_pc_n44, pc_cpu_s, pc_mid_44, 0, pad + 18.0f, cy + 16.0f, cpu_col, &cc);
+  pc_text(gl_t20, "CPU", pc_mid_20, 0, pad + 16.0f, cy - 28.0f, PC_DIM, &cc);
+  pc_text(gl_t20, pc_cpul_s, pc_mid_20, 2, pad + cw - 16.0f, cy - 28.0f, PC_DIM, &cc);
+  pc_text(gl_pc_n44, pc_cpu_s, pc_mid_44, 0, pad + 16.0f, cy + 16.0f, cpu_col, &cc);
 
   const float gx = pad + cw + 14.0f;
   HaloItem &gc = pc_shape(HI_RRECT, gx + cw / 2.0f, cy, cw, ch, 22.0f, PC_SURF);
-  pc_text(gl_t20, "GPU", pc_mid_20, 0, gx + 18.0f, cy - 28.0f, PC_DIM, &gc);
-  pc_text(gl_t20, pc_gpul_s, pc_mid_20, 2, gx + cw - 18.0f, cy - 28.0f, PC_DIM, &gc);
-  pc_text(gl_pc_n44, pc_gpu_s, pc_mid_44, 0, gx + 18.0f, cy + 16.0f, gpu_col, &gc);
+  pc_text(gl_t20, "GPU", pc_mid_20, 0, gx + 16.0f, cy - 28.0f, PC_DIM, &gc);
+  pc_text(gl_t20, pc_gpul_s, pc_mid_20, 2, gx + cw - 16.0f, cy - 28.0f, PC_DIM, &gc);
+  pc_text(gl_pc_n44, pc_gpu_s, pc_mid_44, 0, gx + 16.0f, cy + 16.0f, gpu_col, &gc);
 
-  const float fy0 = 236.0f, fdy = 52.0f, bar_h = 7.0f;
+  const float fy0 = cy + ch / 2.0f + 30.0f, fdy = 50.0f, bar_h = 7.0f;
   if (stale || pc_live.fan_n == 0) {
-    pc_text(gl_t20, stale ? "Waiting for PC..." : "No fan sensors", pc_mid_20, 0, pad, fy0 + 14.0f, PC_DIM, &halo_black);
+    pc_text(gl_t20, stale ? "Waiting for PC" : "No fan sensors", pc_mid_20, 0, pad, fy0 + 12.0f, PC_DIM, &halo_black);
   } else {
     for (int i = 0; i < pc_live.fan_n && i < PC_MAX_FANS; i++) {
       const float y = fy0 + fdy * i;

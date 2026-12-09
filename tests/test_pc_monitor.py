@@ -35,10 +35,35 @@ class TestPcMonitor(unittest.TestCase):
         parts = payload.split(" ")
         self.assertEqual(parts[0:5], ["58", "64", "34", "72", "4"])
         self.assertEqual(len(parts), 5 + 4)
-        self.assertEqual(parts[5], "ChassisF:1420:58")
+        self.assertEqual(parts[5], "Chassis1:1420:58")
         self.assertEqual(parts[6], "GPUFan:1850:64")
         self.assertEqual(parts[7], "Pump:2400:-1")
         self.assertEqual(parts[8], "Aux1:920:40")
+
+    def test_sanitize_fan_name_preserves_index_no_collision(self):
+        n1 = pc_monitor.sanitize_fan_name("Chassis Fan #1")
+        n2 = pc_monitor.sanitize_fan_name("Chassis Fan #2")
+        self.assertNotEqual(n1, n2)
+        self.assertLessEqual(len(n1), 8)
+        self.assertLessEqual(len(n2), 8)
+
+    def test_parse_lhm_tree_ignores_distance_to_tjmax(self):
+        tree = {
+            "Text": "Computer",
+            "Children": [{
+                "Text": "Intel Core i7",
+                "ImageURL": "images_icon/cpu.png",
+                "Children": [{
+                    "Text": "Temperatures",
+                    "Children": [
+                        {"Text": "CPU Package", "Value": "62.0 °C"},
+                        {"Text": "CPU Core #1 Distance to TjMax", "Value": "38.0 °C"},
+                    ],
+                }],
+            }],
+        }
+        snap = pc_monitor.parse_lhm_tree(tree)
+        self.assertEqual(snap.cpu_c, 62)
 
     def test_format_pc_line_missing_sensors(self):
         snap = pc_monitor.PcSnapshot(cpu_c=-1, gpu_c=-1, cpu_load=-1, gpu_load=-1, fans=[], source="none")
