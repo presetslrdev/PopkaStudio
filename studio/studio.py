@@ -1701,7 +1701,8 @@ class LiveLink:
             while self.holding:  # (until the thread has closed the port)
                 self.cv.wait(0.1)
         try:
-            yield
+            with pcmon.pause():
+                yield
         finally:
             with self.cv:
                 self.paused -= 1
@@ -1934,18 +1935,19 @@ class PcMonitorLink:
     """Streams PC temperatures and fan speeds over USB Serial without contending with LiveLink or Load/Check."""
 
     def __init__(self):
-        self.lock = threading.Lock()
+        self.cv = threading.Condition()
         self.on = False
         self.port = ""
         self.source = "auto"
         self.last_snap = None
         self.last_line = ""
         self.last_ms = 0.0
-        self.webhook_until = 0.0
+        self.paused = 0
+        self.holding = False
         self.thread = None
 
     def status(self):
-        with self.lock:
+        with self.cv:
             return {
                 "on": self.on,
                 "port": self.port,
@@ -1954,21 +1956,35 @@ class PcMonitorLink:
                 "line": self.last_line.strip(),
             }
 
+    @contextlib.contextmanager
+    def pause(self):
+        with self.cv:
+            self.paused += 1
+            self.cv.notify_all()
+            while self.holding:
+                self.cv.wait(0.1)
+        try:
+            yield
+        finally:
+            with self.cv:
+                self.paused -= 1
+                self.cv.notify_all()
+
     def ingest_webhook(self, data):
         pm = _pcmon_mod()
         snap = pm.parse_phonebox_json(data if isinstance(data, dict) else {})
         line = pm.format_pc_line(snap)
-        with self.lock:
+        with self.cv:
             self.last_snap = snap
             self.last_line = line
             self.last_ms = time.time()
-            self.webhook_until = self.last_ms + 10.0
+            self.cv.notify_all()
         if live.holds_usb():
             live.push_extra(line)
         return self.status()
 
     def set(self, on, port="", source="auto"):
-        with self.lock:
+        with self.cv:
             self.on = bool(on)
             if port:
                 self.port = port
@@ -1977,62 +1993,66 @@ class PcMonitorLink:
             if self.on and (self.thread is None or not self.thread.is_alive()):
                 self.thread = threading.Thread(target=self._run, daemon=True)
                 self.thread.start()
+            self.cv.notify_all()
         return self.status()
 
     def _run(self):
         pm = _pcmon_mod()
         ser, ser_port = None, ""
+        def close_ser():
+            nonlocal ser, ser_port
+            if ser is not None:
+                with contextlib.suppress(Exception):
+                    ser.close()
+                ser, ser_port = None, ""
+            with self.cv:
+                if self.holding:
+                    self.holding = False
+                    self.cv.notify_all()
         try:
             while True:
-                with self.lock:
+                with self.cv:
                     if not self.on:
                         return
-                    req_port, src, wh_until, wh_line = self.port, self.source, self.webhook_until, self.last_line
-                now = time.time()
-                if now < wh_until and wh_line:
-                    line = wh_line
-                else:
-                    snap = pm.collect_snapshot(source=src)
-                    line = pm.format_pc_line(snap)
-                    with self.lock:
-                        self.last_snap = snap
-                        self.last_line = line
-                        self.last_ms = now
+                    req_port, src, paused = self.port, self.source, self.paused
+                with job_lock:
+                    flashing = job["state"] == "running"
+                if paused or flashing or live.paused or port_user.get("what"):
+                    close_ser()
+                    with self.cv:
+                        self.cv.wait(0.25)
+                    continue
+                snap = pm.collect_snapshot(source=src)
+                line = pm.format_pc_line(snap)
+                with self.cv:
+                    self.last_snap = snap
+                    self.last_line = line
+                    self.last_ms = time.time()
+                    if not self.on or self.paused:
+                        close_ser()
+                        continue
                 if live.holds_usb():
-                    if ser is not None:
-                        with contextlib.suppress(Exception):
-                            ser.close()
-                        ser, ser_port = None, ""
+                    close_ser()
                     live.push_extra(line)
-                elif live.paused or port_user.get("what"):
-                    if ser is not None:
-                        with contextlib.suppress(Exception):
-                            ser.close()
-                        ser, ser_port = None, ""
                 else:
                     target = req_port or next((p["port"] for p in usb_ports()), "")
                     if target and not target.startswith("wifi:"):
                         try:
-                            import serial as pyserial  # type: ignore
-
                             if ser is None or not ser.is_open or ser_port != target:
-                                if ser is not None:
-                                    with contextlib.suppress(Exception):
-                                        ser.close()
-                                ser = pyserial.Serial(target, 115200, timeout=0.1, write_timeout=0.3)
+                                close_ser()
+                                ser = board_open(target)
                                 ser_port = target
+                                with self.cv:
+                                    self.holding = True
                             ser.write(line.encode("ascii", "ignore"))
                             ser.flush()
                         except Exception:
-                            if ser is not None:
-                                with contextlib.suppress(Exception):
-                                    ser.close()
-                            ser, ser_port = None, ""
-                time.sleep(1.5)
+                            close_ser()
+                # Wait up to 1.5 s, waking immediately if paused or turned off
+                with self.cv:
+                    self.cv.wait(1.5)
         finally:
-            if ser is not None:
-                with contextlib.suppress(Exception):
-                    ser.close()
+            close_ser()
 
 
 pcmon = PcMonitorLink()
@@ -2516,7 +2536,7 @@ def write_sketch(project, folder, meta=None):
     if os.path.abspath(folder) != os.path.abspath(FIRMWARE):
         for name in ("PopkaWatch.ino", "face.h", "weather.h", "wxble.h", "beacon.h", "station.h", "station_proto.h", "wxscreen.h", "gallery.h", "wxscreen_rect.h", "gallery_rect.h", "player_rect.h", "recorder_rect.h", "settings_rect.h", "device_rect.h", "game_dots_rect.h", "power.h", "steps.h", "stars.h",
                      "pixelart.h", "parrot.h", "bt.h", "bridge.h", "wxfetch.h", "settings.h", "stepscreen.h", "widgets.h", "widgets_rect.h", "wxwidgets.h",
-                     "music.h", "music_sd.h", "player.h", "pomodoro.h", "pomodoro_rect.h", "phone.h", "vacuum.h", "vacuum_px.h", "sound.h", "volume.h", "recorder.h", "radio.h", "radio_net.h", "radio_rect.h", "video.h", "video_hw.h", "video_net.h", "snake.h", "games.h", "game_dots.h",
+                     "music.h", "music_sd.h", "player.h", "pomodoro.h", "pomodoro_rect.h", "phone.h", "pcmon.h", "vacuum.h", "vacuum_px.h", "sound.h", "volume.h", "recorder.h", "radio.h", "radio_net.h", "radio_rect.h", "video.h", "video_hw.h", "video_net.h", "snake.h", "games.h", "game_dots.h",
                      "game_space.h", "game_iso.h", "live.h", "device.h", "hello.h", "ota.h", "energy.h", "gallery_wide.h", "gallery_value.h", "wifiscan.h", "shade_rect.h", "shade_watch.h",
                      "sclock.h", "agent.h", "morph.h", "flow.h", "pixelfonts.h", "shift.h", "presence.h", "receiver.h"):
             shutil.copy(os.path.join(FIRMWARE, name), os.path.join(folder, name))
@@ -3254,7 +3274,7 @@ class BoardWatch:
                 for port in todo:
                     with job_lock:
                         flashing = job["state"] == "running"
-                    if flashing or live.holds_usb() or port_user["what"]:  # (a Load, the check or a copy holds the
+                    if flashing or live.holds_usb() or pcmon.holding or port_user["what"]:  # (a Load, the check or a copy holds the
                         continue                                    # port; Live over USB asks the board itself)
                     self.ask(port)
             except Exception:  # noqa: BLE001 — never let it die: a port gone in the middle of a question

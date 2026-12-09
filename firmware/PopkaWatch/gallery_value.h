@@ -47,7 +47,7 @@ static void gw_value(const FaceLayer &L, bool live, char *out, int n) {
 #endif
 #if HAS_PCMON
       case FL_PCMON: {
-        pcmon_card_sub(out, n);
+        pcmon_wide_val(out, n);
         return;
       }
 #endif

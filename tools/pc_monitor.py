@@ -56,8 +56,16 @@ class PcSnapshot:
 
 
 def sanitize_fan_name(raw: str) -> str:
-    cleaned = "".join(ch for ch in str(raw or "") if ch.isascii() and (ch.isalnum() or ch in "_-"))
-    return cleaned[:8] or "FAN"
+    s = str(raw or "")
+    cleaned = "".join(ch for ch in s if ch.isascii() and (ch.isalnum() or ch in "_-"))
+    if len(cleaned) > 8:
+        nums = re.findall(r"\d+", s)
+        suffix = nums[-1][:2] if nums else ""
+        if suffix and not cleaned[:8].endswith(suffix):
+            cleaned = cleaned[: 8 - len(suffix)] + suffix
+        else:
+            cleaned = cleaned[:8]
+    return cleaned or "FAN"
 
 
 def checksum8(payload: str) -> str:
@@ -141,7 +149,9 @@ def parse_lhm_tree(data: dict) -> PcSnapshot:
             if v >= 0:
                 if next_group == "temperatures":
                     if next_hw == "cpu":
-                        if any(k in low for k in ("package", "tctl", "tdie", "average", "core max", "cpu")) or cpu_c < 0:
+                        if "tjmax" in low or "distance" in low:
+                            pass
+                        elif any(k in low for k in ("package", "tctl", "tdie", "average", "core max", "cpu")) or cpu_c < 0:
                             cpu_c = v
                     elif next_hw == "gpu":
                         if "core" in low or "edge" in low or gpu_c < 0:
@@ -383,7 +393,8 @@ def probe_os_fallback() -> PcSnapshot:
     if sys.platform.startswith("linux"):
         for p in sorted(glob.glob("/sys/class/hwmon/hwmon*/temp1_input")):
             try:
-                v = int(open(p).read().strip()) // 1000
+                with open(p, encoding="utf-8") as fh:
+                    v = int(fh.read().strip()) // 1000
                 if 5 <= v <= 125:
                     cpu_c = v
                     break
@@ -391,7 +402,8 @@ def probe_os_fallback() -> PcSnapshot:
                 pass
         for idx, p in enumerate(sorted(glob.glob("/sys/class/hwmon/hwmon*/fan*_input"))[:MAX_FANS]):
             try:
-                rpm = int(open(p).read().strip())
+                with open(p, encoding="utf-8") as fh:
+                    rpm = int(fh.read().strip())
                 if rpm > 0:
                     fans.append(FanReading(f"FAN{idx + 1}", rpm, -1))
             except (OSError, ValueError):
@@ -442,7 +454,7 @@ def _auto_detect_port() -> str | None:
         from serial.tools import list_ports  # type: ignore
 
         for p in list_ports.comports():
-            if p.vid == 0x303A:  # Espressif USB-JTAG / CDC
+            if p.vid in (0x303A, 0x1A86):  # Espressif USB-JTAG/CDC & CH340/CH343
                 return p.device
     except Exception:
         pass
@@ -475,7 +487,10 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             try:
                 if ser is None or not ser.is_open:
-                    ser = serial.Serial(port, args.baud, timeout=0.2, write_timeout=0.5)
+                    ser = serial.Serial()
+                    ser.port, ser.baudrate, ser.timeout, ser.write_timeout = port, args.baud, 0.2, 0.5
+                    ser.dtr, ser.rts = True, False
+                    ser.open()
                 snap = collect_snapshot(source=args.source)
                 ser.write(format_pc_line(snap).encode("ascii"))
                 ser.flush()
