@@ -8,7 +8,7 @@ import {
   linkedScreens, links, newScreen, emit, PAGED, sync as saved, mainScreen, canLink, targetsFor, ICONS, TAPS, PAGES, paged,
   pagesOf, pageName, weatherPaged,
   LISTED, listed, moveInList, newLayer, FACE_SCREEN, FUNCTIONS, fnOf, setFn, ZONES, timeOf, setTime, citiesOf, unitsOf,
-  setWeather, WX_MAX, moveCity, isGallery, galleryFor, SECTIONS, sectionParts, sectionPart, addSection, addAbout, DEVS, SECTION_PATH, titleOf, subGallery, keepHead, gamesGallery, newList, stepsSet, STEP_FAMILY,
+  setWeather, detectAutoCity, WX_MAX, moveCity, isGallery, galleryFor, SECTIONS, sectionParts, sectionPart, addSection, addAbout, DEVS, SECTION_PATH, titleOf, subGallery, keepHead, gamesGallery, newList, stepsSet, STEP_FAMILY,
   savedFaces, saveFace, removeFace, faceLayers, SWIPES, swipeOf, setSwipe, swipeWords, GAL_LOOKS, galLooks,
   roomFor, relayClock, relaySizes, WXW, wxLooksOf, FACE_PRESETS, FOUR_SIDES, CURVES, INFOS, PIXEL_ART, SHADE_LOOKS, CLOCK_LOOKS, clockLook,
   RADIO_PARTS, isRadio, allowedOn, RADIO_LINKED, radioTarget, AGENT_LOOKS, AGENT_MOODS, PRESENCE_LOOKS, vpartOf, VACUUM_ORDERS, orderName,
@@ -1429,7 +1429,7 @@ export function renderProps(stage, force = false) {
   if (s && s.type === 'link' && layerById(s.id)?.tap) return show(linkProps(stage, layerById(s.id)));
   if (s && s.type === 'main' && mainScreen()) return show(mainProps(stage, mainScreen()));
   if (s && (s.type === 'screen' || s.type === 'back') && screenById(s.id)) return show(screenProps(stage, screenById(s.id)));
-  if (s && s.type === 'fn' && FN_ROWS.includes(fnRowOf(s.id))) return show(fnProps(fnRowOf(s.id)), true);  // (Bluetooth: its switch alone)
+  if (s && s.type === 'fn' && FN_ROWS.includes(fnRowOf(s.id))) return show(fnProps(fnRowOf(s.id), stage), true);  // (Bluetooth: its switch alone)
   show([]);  // nothing selected: the head alone
 }
 
@@ -2027,7 +2027,7 @@ function pressOf(id) {
   refreshers.push(mark);
   return h('div', { class: 'seg grid2', role: 'radiogroup', 'aria-label': FUNCTIONS[id].name }, ...buttons);
 }
-function fnProps(id) {
+function fnProps(id, stage) {
   if (id === 'buttons') {
     const f = fnRow(id);
     // as on the board (and on Try's bezel): PWR above, BOOT under it
@@ -2073,6 +2073,27 @@ function fnProps(id) {
   }
   if (id === 'screen') {
     let brightTimer = null;
+    const primary = citiesOf()[0];
+    const autoBtn = h('button', { class: 'btn', title: 'Detect city automatically', onclick: async () => {
+      autoBtn.disabled = true;
+      autoBtn.textContent = 'Detecting…';
+      const c = await detectAutoCity(true);
+      autoBtn.disabled = false;
+      autoBtn.textContent = c ? 'Auto' : 'Failed';
+      if (stage) renderProps(stage, true);
+    } }, 'Auto');
+    const editBtn = h('button', { class: 'icon-btn', title: 'Change city', 'aria-label': 'Change city', html: ICON.pen, onclick: (e) => {
+      e.stopPropagation();
+      cityEdit.at = cityEdit.at === 0 ? null : 0, cityEdit.q = '', cityEdit.results = [], cityEdit.err = '';
+      if (stage) renderProps(stage, true);
+    } });
+    const cityRow = h('li', { class: 'layer city' + (cityEdit.at === 0 ? ' editing' : '') },
+      h('span', { class: 'layer-icon', html: ICON.city }), h('span', { class: 'layer-name' }, primary.name),
+      h('span', { class: 'tag', title: primary.where }, primary.where), h('span', { class: 'acts' }, editBtn));
+    cityRow.addEventListener('click', () => {
+      cityEdit.at = cityEdit.at === 0 ? null : 0, cityEdit.q = '', cityEdit.results = [], cityEdit.err = '';
+      if (stage) renderProps(stage, true);
+    });
     return [head(ICON.display, 'Display', 'Screen'),
       h('div', { class: 'group' },
         slider('Brightness', () => Math.round((fnOf('screen').bright ?? 180) * 100 / 255),
@@ -2092,7 +2113,11 @@ function fnProps(id) {
           sendBoardDisplay({ zone: v });
         }),
         segmented('Clock', () => (timeOf().h24 ? '24' : '12'), [['12', '12 h'], ['24', '24 h']], (v) => setTime({ h24: v === '24' })),
-        h('div', { class: 'wifi-note' }, 'Applied live over USB and saved into firmware on Load.'))];
+        h('div', { class: 'wifi-note' }, 'Applied live over USB and saved into firmware on Load.')),
+      h('div', { class: 'group' },
+        h('h3', {}, 'Weather location', autoBtn),
+        h('ul', { class: 'layers cities' }, cityRow, cityEdit.at === 0 ? citySearch(stage, 0) : null),
+        segmented('Units', unitsOf, [['C', '°C'], ['F', '°F']], (v) => setWeather((w) => { w.units = v; })))];
   }
   if (id === 'rx') {
     return [head(ICON.rx, 'Receiver', 'Function', toggle(f.on, (on) => set({ on }), 'Receiver')),
@@ -2183,9 +2208,15 @@ function citiesGroup(stage, s, first = false) {
     return cityEdit.at === k ? [row, citySearch(stage, k)] : [row];
   });
   if (!first && cityEdit.at === null) sortable(cityRows, (from, to) => { moveCity(from, to); stage.keepPage(); });
+  const autoBtn = h('button', { class: 'btn', title: 'Detect city automatically', onclick: async () => {
+    autoBtn.disabled = true;
+    await detectAutoCity(true);
+    autoBtn.disabled = false;
+    renderProps(stage, true);
+  } }, 'Auto');
   const add = !first && cities.length < WX_MAX
     ? h('button', { class: 'icon-btn' + needs, title: wifi ? 'Add a city' : 'Add a city — needs Wi-Fi', 'aria-label': 'Add a city', html: ICON.plus, onclick: () => open(-1) }) : null;
-  return h('div', { class: 'group' }, h('h3', {}, first ? 'City' : 'Cities', add),
+  return h('div', { class: 'group' }, h('h3', {}, first ? 'City' : 'Cities', h('span', { class: 'acts' }, autoBtn, add)),
     h('ul', { class: 'layers cities' }, ...rows, cityEdit.at === -1 && !first ? citySearch(stage, -1) : null),
     first ? null : segmented('Units', unitsOf, [['C', '°C'], ['F', '°F']], (v) => setWeather((w) => { w.units = v; })));
 }

@@ -101,6 +101,24 @@ class TestStudioPcMon(unittest.TestCase):
             self.assertIn(f'#define TZ "{local_tz}"', cfg_h)
             self.assertIn("#define CLOCK_24H 1", cfg_h)
 
+    def test_geo_auto_parses_provider_and_caches(self):
+        orig_fetch = studio.fetch_json
+        orig_cache = studio._geo_auto_cache
+        try:
+            studio._geo_auto_cache = None
+            studio.fetch_json = lambda url: {
+                "success": True, "city": "Warszawa", "region": "Masovia", "country": "Poland",
+                "latitude": 52.2297, "longitude": 21.0122,
+            }
+            c = studio.geo_auto(force=True)
+            self.assertEqual(c["name"], "Warszawa")
+            self.assertEqual(c["where"], "Masovia, Poland")
+            self.assertAlmostEqual(c["lat"], 52.2297, places=4)
+            self.assertAlmostEqual(c["lon"], 21.0122, places=4)
+        finally:
+            studio.fetch_json = orig_fetch
+            studio._geo_auto_cache = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()
