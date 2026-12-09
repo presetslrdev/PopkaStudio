@@ -85,6 +85,22 @@ class TestStudioPcMon(unittest.TestCase):
             self.assertIn("#define FN_BRIGHT 120", layers_h)
             self.assertIn("#define FN_ROT180 1", layers_h)
 
+    def test_timezone_auto_and_manual(self):
+        local_tz = studio.detect_local_posix_tz()
+        self.assertTrue(len(local_tz) >= 4)
+        self.assertEqual(studio.resolve_tz("Auto"), local_tz)
+        self.assertEqual(studio.resolve_tz("Berlin"), "CET-1CEST,M3.5.0,M10.5.0/3")
+        proj = studio.halowatch_project()
+        proj["board"] = "jc3636"
+        proj["time"] = {"zone": "Auto", "h24": True}
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build")) as tmp:
+            os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
+            studio.write_sketch(proj, tmp)
+            with open(os.path.join(tmp, "config.h"), encoding="utf-8") as f:
+                cfg_h = f.read()
+            self.assertIn(f'#define TZ "{local_tz}"', cfg_h)
+            self.assertIn("#define CLOCK_24H 1", cfg_h)
+
 
 if __name__ == "__main__":
     unittest.main()
