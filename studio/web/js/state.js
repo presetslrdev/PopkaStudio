@@ -641,6 +641,11 @@ export function on(fn) {
 // 'screen' (another active screen), 'mode', 'view'
 export function emit(what) {
   if (state.project) PAGES = citiesOf().length;
+  if (state.pid && (what === 'screen' || what === 'select')) {
+    try {
+      localStorage.setItem('popka.ui.' + state.pid, JSON.stringify({ screen: state.screen, page: state.page, sel: state.sel }));
+    } catch (e) { /* no storage */ }
+  }
   for (const fn of listeners) fn(what);
 }
 
@@ -1461,6 +1466,17 @@ async function fetchProject(pid) {
     }
   }
   state.screen = p.screens[0].id;
+  state.page = 0;
+  state.sel = null;
+  try {
+    const ui = JSON.parse(localStorage.getItem('popka.ui.' + pid) || 'null');
+    if (ui && typeof ui === 'object') {
+      if (ui.screen && p.screens.some((s) => s.id === ui.screen)) state.screen = ui.screen;
+      if (Number.isInteger(ui.page) && ui.page >= 0) state.page = ui.page;
+      if (ui.sel && typeof ui.sel === 'object') state.sel = ui.sel;
+    }
+  } catch (e) { /* no storage */ }
+  fixSelection();
   if (dropUnknown(p) + dropPlaceholders(p) + splitSteps(p) + headFirst(p) + radioParts(p) + flowParts(p) + vacuumParts(p)) save();
   try { localStorage.setItem('popka.project', pid); } catch (e) { /* not kept: the newest one next time */ }
   return true;

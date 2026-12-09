@@ -25,10 +25,12 @@ async function start() {
   }
   initAbout();
   initUpdate();  // (a newer PopkaStudio: the number on the heart)
-  initStart((fresh) => {
+  initStart((fresh, other) => {
     if (state.mode === 'try' || (fresh && state.mode !== 'edit')) setMode('edit');  // (a new project: in Edit)
-    stage.mapView = null;
-    stage.fit();
+    if (fresh || other) {
+      stage.mapView = null;
+      stage.fit();
+    }
     thumbSoon(stage, 2500);
   }, ready);
   await load();
