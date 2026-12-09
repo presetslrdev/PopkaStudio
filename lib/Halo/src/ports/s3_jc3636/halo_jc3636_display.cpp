@@ -54,7 +54,7 @@ static SemaphoreHandle_t free_sem_;    // count of currently free DMA buffers
 static volatile uint32_t timeouts_;    // count of DMA wait timeouts
 static volatile uint32_t sent_;        // total bands enqueued
 static bool power_ = true;
-static uint8_t level_ = 100;
+static uint8_t level_ = 255;
 
 static bool IRAM_ATTR on_color_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
   BaseType_t yield = pdFALSE;
@@ -373,9 +373,8 @@ uint32_t hd_te_blank() {
 
 // ---------- Brightness & display power ----------
 void hd_set_brightness(uint8_t level) {
-  if (level > 100) level = 100;
   level_ = level;
-  const uint32_t duty = power_ ? (1023u * level_) / 100u : 0u;
+  const uint32_t duty = power_ ? (1023u * level_) / 255u : 0u;
   ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
 }

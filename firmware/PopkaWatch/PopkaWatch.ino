@@ -118,6 +118,7 @@ void setup() {
                     // band buffers of 15 KB — boards/lcd4b/hardware.md; as the 7″'s hf_tiles(2))
 #endif
   halo_begin(update, draw, cfg);
+  settings_cmd_build();  // serial `bright <0..255>` synced with pw_awake_level / Display slider
   power_build();         // the motion sensor (it wakes the board when picked up) and the commands aod, idle, sleep
   energy_build();        // the command energy
   steps_build();         // the chip's pedometer, today's steps from flash

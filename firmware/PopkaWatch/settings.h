@@ -184,6 +184,18 @@ static uint8_t dp_level(float steps) {  // between the table's steps — linearl
   return (uint8_t)lroundf(DP_LEVEL[i] + (DP_LEVEL[i + 1] - DP_LEVEL[i]) * (s - i));
 }
 
+static float dp_steps_for(int lv) {  // inverse of dp_level(): 0..255 -> 0..DP_STEPS
+  if (lv <= DP_LEVEL[0]) return 0.0f;
+  if (lv >= DP_LEVEL[DP_STEPS]) return (float)DP_STEPS;
+  for (int i = 0; i < DP_STEPS; i++) {
+    if (lv <= DP_LEVEL[i + 1]) {
+      const float span = (float)(DP_LEVEL[i + 1] - DP_LEVEL[i]);
+      return i + (span > 0 ? (lv - DP_LEVEL[i]) / span : 0.0f);
+    }
+  }
+  return (float)DP_STEPS;
+}
+
 #ifdef HALO_ROUND
 static const char *dp_hint_text() {  // what BOOT does (the editor's Buttons): 1 — screen off, 2 — lock, 3 — Always On
   switch (pw_boot_fn()) {
@@ -920,12 +932,12 @@ static void settings_load() {
   const uint32_t dp_stamp = ((uint32_t)constrain((int)FN_BRIGHT, 5, 255)) | ((FN_ROT180 ? 1u : 0u) << 9) | 0xA5000000u;
   if (dp_prefs.getUInt("def", 0) != dp_stamp) {
     dp_prefs.putUInt("def", dp_stamp);
-    int best = DP_DEFAULT, best_d = 999;
-    for (int i = 0; i <= DP_STEPS; i++) {
-      const int d = abs((int)DP_LEVEL[i] - pw_awake_level);
-      if (d < best_d) best_d = d, best = i;
-    }
+    const float fs = dp_steps_for(pw_awake_level);
+    const int best = constrain((int)(fs + 0.5f), 0, DP_STEPS);
     dp_prefs.putUChar("bright", (uint8_t)best);
+#ifdef DP_FINE
+    dp_prefs.putFloat("brightf", fs);
+#endif
 #ifdef HALO_HAS_ROTATE
     dp_prefs.putUChar("rot", FN_ROT180 ? 2 : 0);
 #endif
@@ -934,7 +946,7 @@ static void settings_load() {
 #ifdef HALO_HAS_ROTATE
   hd_set_rotation(dp_prefs.getUChar("rot", FN_ROT180 ? 2 : 0) == 2 ? 2 : 0);  // rotation persists across reboots
 #endif
-  dp_shown = dp_from = dp_value, pw_awake_level = dp_prefs.getUInt("def", 0) == dp_stamp && dp_value == constrain((int)dp_prefs.getUChar("bright", DP_DEFAULT), 0, DP_STEPS) ? pw_awake_level : DP_LEVEL[dp_value];
+  dp_shown = dp_from = dp_value, pw_awake_level = DP_LEVEL[dp_value];
 #ifdef DP_FINE
   {  // (between the steps — when it is the saved step's own: a step saved later by Settings drops it)
     const float f = dp_prefs.getFloat("brightf", -1);
@@ -957,6 +969,22 @@ static void settings_load() {
     bt_ask = k;
   });
 #endif
+}
+
+// Registered after halo_begin(): keeps pw_awake_level (and Display slider) in sync with serial `bright <0..255>`.
+static void settings_cmd_build() {
+  halo_command("bright", [](const char *a) {
+    const int lv = constrain(atoi(a), 0, 255);
+    pw_awake_level = lv;
+#if HAS_DISPLAY
+#ifdef DP_FINE
+    dp_set_fine(dp_steps_for(lv));
+#else
+    dp_set(constrain((int)(dp_steps_for(lv) + 0.5f), 0, DP_STEPS));
+#endif
+#endif
+    halo_brightness((uint8_t)lv);
+  });
 }
 
 static void settings_build() {  // the fonts' middles (face_build)
