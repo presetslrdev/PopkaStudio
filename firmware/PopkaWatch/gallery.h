@@ -104,6 +104,9 @@ struct GalRun {
 struct FaceRun;
 static void dv_run_make(FaceRun &R);
 static void dc_layout(const FaceScreen &S, int i, float a, const HaloView &v);
+#if defined(__EMSCRIPTEN__) || (defined(FN_PCMON) && FN_PCMON)
+static const char *pcmon_card_sub_str();
+#endif
 static void dc_draw(const FaceScreen &S, int i);
 
 // A tap opened something: this layer's link, from the screen at this depth of lib/Halo's stack (face.h opens it in
@@ -317,7 +320,18 @@ static void gal_layout(const FaceScreen &S, int i, float a, const HaloView &v) {
       dc.on_black = true;
       gl_text_mid(it[2], gl_ic24, gl_str(L.icon), gl_mid_icon, ix, iy, s, 0x1B1B1F, ac, &dc);
       gl_text_base(it[3], gl_t24, gl_str(L.text), x0 + ROUND(104) * s, y0 + ROUND(46) * s, s, GL_TEXT, ac, &bg);
-      gl_text_base(it[4], gl_t20, gl_str(L.sub), x0 + ROUND(104) * s, y0 + ROUND(80) * s, s, GL_DIM, ac, &bg);
+      const char *sub_txt = gl_str(L.sub);
+#if defined(__EMSCRIPTEN__) || (defined(FN_PCMON) && FN_PCMON)
+      if (L.tap > 0 && L.tap < face_scr_n) {
+        for (int m = 0; m < face_scr[L.tap].n; m++) {
+          if (face_scr[L.tap].layers[m].kind == FL_PCMON && !face_scr[L.tap].layers[m].hidden) {
+            sub_txt = pcmon_card_sub_str();
+            break;
+          }
+        }
+      }
+#endif
+      gl_text_base(it[4], gl_t20, sub_txt, x0 + ROUND(104) * s, y0 + ROUND(80) * s, s, GL_DIM, ac, &bg);
       for (int j = 0; j < 5; j++) halo_view_commit(it[j], v);
       R.ax = CX, R.ay = y0 + h / 2;
       break;

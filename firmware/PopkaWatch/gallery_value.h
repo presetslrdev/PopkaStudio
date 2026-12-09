@@ -45,6 +45,12 @@ static void gw_value(const FaceLayer &L, bool live, char *out, int n) {
         snprintf(out, n, "%d%%", (int)vs.bat);
         return;
 #endif
+#if HAS_PCMON
+      case FL_PCMON: {
+        pcmon_card_sub(out, n);
+        return;
+      }
+#endif
     }
   }
 }

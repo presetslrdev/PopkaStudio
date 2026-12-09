@@ -40,6 +40,12 @@
 #else
 #define HAS_POMODORO 0
 #endif
+// PC Monitor (pcmon.h): real-time CPU/GPU temperatures and fan speeds over USB Serial
+#if defined(__EMSCRIPTEN__) || (defined(FN_PCMON) && FN_PCMON)
+#define HAS_PCMON 1
+#else
+#define HAS_PCMON 0
+#endif
 // Phone (phone.h): pairing with the phone app — the boards that talk to it (wxble.h: the 2.06, the round 1.75C / 1.75G),
 // in a firmware with its layer and in their pages (its fonts: studio.py PHONE_FONTS); without System → App its Pair
 // finds nobody (wxble.h's stubs)
@@ -866,6 +872,9 @@ static void rd_other_sound();  // (radio.h: the Music or the Recorder starts —
 #if HAS_PHONE
 #include "phone.h"  // Phone: Pair and Unpair, whether the phone is linked
 #endif
+#if HAS_PCMON
+#include "pcmon.h"  // PC Monitor: CPU/GPU temperatures and fan speeds over USB Serial
+#endif
 #if HAS_VACUUM
 #include "vacuum.h"  // Vacuum: the status, the slider Mop · Dock · Vacuum, Popka on the vacuum or three pages
 #endif
@@ -943,6 +952,9 @@ static void settings_build() {  // the fonts' middles (face_build)
 #endif
 #if HAS_PHONE
   phone_build();
+#endif
+#if HAS_PCMON
+  pcmon_build();
 #endif
 #if HAS_RADIO
   radio_build();
@@ -1079,6 +1091,9 @@ static void settings_enter(const FaceScreen &S) {
 #if HAS_PHONE
   if (st_has(S, FL_PHONE)) phone_enter();
 #endif
+#if HAS_PCMON
+  if (st_has(S, FL_PCMON)) pcmon_enter();
+#endif
 #if HAS_VACUUM
   for (int i = 0; i < S.n; i++)
     if (S.layers[i].kind == FL_VACUUM && !S.layers[i].hidden) vc_layer = &S.layers[i], vacuum_enter(vc_look_of(&S.layers[i]));
@@ -1110,6 +1125,9 @@ static void settings_update(const FaceScreen &S, float dt) {
 #endif
 #if HAS_PHONE
   if (st_has(S, FL_PHONE)) phone_update(dt);
+#endif
+#if HAS_PCMON
+  if (st_has(S, FL_PCMON)) pcmon_update(dt);
 #endif
 #if HAS_VACUUM
   for (int i = 0; i < S.n; i++)
@@ -1145,6 +1163,9 @@ static void settings_layout(FaceRun &R, uint8_t kind, const HaloView &v) {
 #endif
 #if HAS_PHONE
   if (kind == FL_PHONE) phone_layout(v);
+#endif
+#if HAS_PCMON
+  if (kind == FL_PCMON) pcmon_layout(v);
 #endif
 #if HAS_VACUUM
   if (kind == FL_VACUUM) vacuum_layout(v);
@@ -1188,6 +1209,9 @@ static void settings_draw(uint8_t kind) {
 #endif
 #if HAS_PHONE
   if (kind == FL_PHONE) phone_draw();
+#endif
+#if HAS_PCMON
+  if (kind == FL_PCMON) pcmon_draw();
 #endif
 #if HAS_VACUUM
   if (kind == FL_VACUUM) vacuum_draw();
