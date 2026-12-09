@@ -116,6 +116,16 @@ static bool ota_receive(WiFiClient &c) {
     LOG("ota: identify (%s)\n", c.remoteIP().toString().c_str());
     return false;
   }
+#if FN_AGENT
+  {
+    char ag_arg[24];
+    if (sscanf(line, "AGENT %79s %23s", proof, ag_arg) == 2 && !strcmp(proof, want)) {
+      ag_command(ag_arg);
+      c.print("OK\n");
+      return false;
+    }
+  }
+#endif
   if (sscanf(line, "LOAD %lu %39s %79s", &size, md5, proof) != 3 || strcmp(proof, want)) {
     c.print("NO key\n");
     LOG("ota: refused (%s)\n", n > 0 ? "a wrong key" : "nothing said");
