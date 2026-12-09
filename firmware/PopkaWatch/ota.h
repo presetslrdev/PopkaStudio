@@ -30,7 +30,7 @@
 #define LIVE_MAP ""
 #endif
 
-enum { OTA_NONE, OTA_GETTING, OTA_RESTART };
+enum { OTA_NONE, OTA_GETTING, OTA_RESTART, OTA_IDENT };
 static volatile bool ota_awake;     // power.h, every frame: the watch is awake — Wi-Fi on, listening
 static volatile uint8_t ota_state;  // a new firmware coming: the screen over everything, the watch stays awake
 static volatile uint32_t ota_asked_ms;  // the studio is about to send (its "POPKA? load", its connection): awake a while
@@ -56,6 +56,11 @@ static inline bool ota_wanted() {
 #define OTA_PROVE_S 10    // a new firmware is good once it has been up this long
 #define OTA_CHUNK 4096
 #define OTA_BAR_W 260     // the bar under the percent (4B)
+#ifdef HALO_ROUND
+static constexpr float OTA_K = HALO_W / 466.0f;  // matches studio.py scaled_fonts(OTA_FONTS, round_k)
+#else
+static constexpr float OTA_K = 1.0f;
+#endif
 #define OTA_LIVE_QUIET 10000  // Live over Wi-Fi: not a line (its pings: every 2 s) this long — the studio is gone
 
 static void live_cmd(const char *a);  // (live.h: included after this file)
@@ -64,6 +69,7 @@ static char ota_ll[224];              // its line coming (a qs line: up to 200 w
 static int ota_ll_n;
 
 static volatile int ota_pct;
+static volatile uint32_t ota_ident_until;  // Identify beacon end timestamp (ms)
 static volatile bool ota_off;  // (the command ota off)
 static char ota_pct_s[8] = "0%";
 static HaloItem ota_bg, ota_label, ota_num, ota_track, ota_fill, ota_dot[3];
@@ -103,6 +109,13 @@ static bool ota_receive(WiFiClient &c) {
     LOG("live: the studio over Wi-Fi (%s)\n", c.remoteIP().toString().c_str());
     return true;
   }
+  if (sscanf(line, "IDENT %79s", proof) == 1 && !strcmp(proof, want)) {
+    ota_ident_until = millis() + 3000;
+    ota_state = OTA_IDENT;
+    c.print("OK\n");
+    LOG("ota: identify (%s)\n", c.remoteIP().toString().c_str());
+    return false;
+  }
   if (sscanf(line, "LOAD %lu %39s %79s", &size, md5, proof) != 3 || strcmp(proof, want)) {
     c.print("NO key\n");
     LOG("ota: refused (%s)\n", n > 0 ? "a wrong key" : "nothing said");
@@ -122,8 +135,9 @@ static bool ota_receive(WiFiClient &c) {
   halo_touch_on(false);  // (the interface under "Updating" takes no touches: flash writes make a held finger flicker)
   WiFi.setSleep(false);  // (no modem sleep while the bytes come: steadier and quicker)
   c.print("GO\n");
-  // (in PSRAM: internal memory is tight with Wi-Fi kept on — Update copies into its own buffer before a flash write)
+  // (prefer PSRAM: internal memory is tight with Wi-Fi kept on; fall back to internal RAM if needed)
   uint8_t *buf = (uint8_t *)heap_caps_malloc(OTA_CHUNK, MALLOC_CAP_SPIRAM);
+  if (!buf) buf = (uint8_t *)heap_caps_malloc(OTA_CHUNK, MALLOC_CAP_8BIT);
   size_t got = 0;
   uint32_t last = millis();
   while (buf && got < size && millis() - last < 8000) {
@@ -181,7 +195,7 @@ static void ota_live_line(WiFiClient &c, char *l) {
     if (*a == '?') c.printf("LIVE 1 %s %s\n", LIVE_SHAPE, LIVE_MAP);
     else live_cmd(a);
   }
-#if HAS_SHADE && (defined(HALO_WATCH) || defined(HALO_WATCH_WIDE))
+#if HAS_SHADE && (defined(HALO_WATCH) || defined(HALO_WATCH_WIDE) || defined(HALO_ROUND))
   else if (!strncmp(l, "qs ", 3)) {
     qs_line(l + 3);  // (the whole panel: its lines, the last one — it is taken; shade_watch.h)
   }
@@ -222,6 +236,7 @@ static void ota_task(void *) {
   }
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(up ? 20 : 200));
+    if (ota_state == OTA_IDENT && (int32_t)(millis() - ota_ident_until) >= 0) ota_state = OTA_NONE;
     if (!proved && millis() > OTA_PROVE_S * 1000) {  // (up long enough: this firmware is good)
       proved = true;
       esp_ota_img_states_t st;
@@ -312,8 +327,12 @@ static void ota_build() {
   halo_command("ota", [](const char *a) {
     if (!strcmp(a, "off")) ota_off = true;
     else if (!strcmp(a, "on")) ota_off = false;
-    if (!strncmp(a, "show", 4) && !Update.isRunning()) {  // (debug: the screen without a firmware — show N | restart | off)
+    if (!strncmp(a, "show", 4) && !Update.isRunning()) {  // (debug: the screen without a firmware — show N | restart | ident | off)
       const char *v = a + 4 + strspn(a + 4, " ");
+      if (!strcmp(v, "ident")) {
+        ota_ident_until = millis() + 3000, ota_state = OTA_IDENT;
+        return;
+      }
       ota_state = !strcmp(v, "off") ? OTA_NONE : !strcmp(v, "restart") ? OTA_RESTART : OTA_GETTING;
       if (isdigit((unsigned char)*v)) ota_pct = constrain(atoi(v), 0, 100);
       return;
@@ -334,25 +353,43 @@ static void ota_layout() {
   ota_bg.kind = HI_RRECT, ota_bg.x = CX, ota_bg.y = CY, ota_bg.w = HALO_W, ota_bg.h = HALO_H, ota_bg.r = 0;
   ota_bg.color = 0x000000, ota_bg.alpha = a;
   halo_item_commit(ota_bg);
-  if (st == OTA_RESTART) {
-    gl_text_mid(ota_label, gl_ota_t40, "Restarting", ota_mid_restart, CX, CY - 18, 1, GL_TEXT, 1, &halo_black);
+  if (st == OTA_IDENT) {
+    ota_label.alpha = ota_num.alpha = ota_track.alpha = ota_fill.alpha = 0;
+  } else if (st == OTA_RESTART) {
+    gl_text_mid(ota_label, gl_ota_t40, "Restarting", ota_mid_restart, CX, CY - 18 * OTA_K, 1, GL_TEXT, 1, &halo_black);
     ota_num.alpha = ota_track.alpha = ota_fill.alpha = 0;
   } else {
-    gl_text_mid(ota_label, gl_ota_t28, "Updating", ota_mid_label, CX, CY - 84, 1, GL_DIM, a, &halo_black);
+    const float bar_w = OTA_BAR_W * OTA_K, bar_h = fmaxf(6.0f, 10.0f * OTA_K);
+    gl_text_mid(ota_label, gl_ota_t28, "Updating", ota_mid_label, CX, CY - 84 * OTA_K, 1, GL_DIM, a, &halo_black);
     snprintf(ota_pct_s, sizeof ota_pct_s, "%d%%", (int)ota_pct);
-    gl_text_mid(ota_num, gl_ota_n128, ota_pct_s, ota_mid_num, CX, CY - 8, 1, GL_TEXT, a, &halo_black);
-    ota_track.kind = ota_fill.kind = HI_RRECT, ota_track.h = ota_fill.h = 10, ota_track.r = ota_fill.r = 5;
-    ota_track.w = OTA_BAR_W, ota_track.x = CX, ota_track.y = ota_fill.y = CY + 77, ota_track.color = 0x232428;
-    const float w = fmaxf(10, OTA_BAR_W * ota_pct * 0.01f);
-    ota_fill.w = w, ota_fill.x = CX - OTA_BAR_W * 0.5f + w * 0.5f, ota_fill.color = 0xA8C7FA;
+    gl_text_mid(ota_num, gl_ota_n128, ota_pct_s, ota_mid_num, CX, CY - 8 * OTA_K, 1, GL_TEXT, a, &halo_black);
+    ota_track.kind = ota_fill.kind = HI_RRECT, ota_track.h = ota_fill.h = bar_h, ota_track.r = ota_fill.r = bar_h * 0.5f;
+    ota_track.w = bar_w, ota_track.x = CX, ota_track.y = ota_fill.y = CY + 77 * OTA_K, ota_track.color = 0x232428;
+    const float w = fmaxf(bar_h, bar_w * ota_pct * 0.01f);
+    ota_fill.w = w, ota_fill.x = CX - bar_w * 0.5f + w * 0.5f, ota_fill.color = 0xA8C7FA;
     ota_track.alpha = ota_fill.alpha = a, ota_track.on_black = ota_fill.on_black = true;
   }
   halo_item_commit(ota_label), halo_item_commit(ota_num), halo_item_commit(ota_track), halo_item_commit(ota_fill);
-  for (int i = 0; i < 3; i++) {
-    HaloItem &d = ota_dot[i];
-    d.kind = HI_CIRCLE, d.r = 6, d.x = CX - 22 + 22 * i, d.y = CY + 30, d.on_black = true;
-    d.color = i == 1 ? 0xA8C7FA : 0x3A3B40, d.alpha = st == OTA_RESTART ? 1 : 0;
-    halo_item_commit(d);
+  if (st == OTA_IDENT) {
+    // Pulsing concentric beacon on black so the user can spot which physical device is selected
+    const float p = 0.5f - 0.5f * cosf((millis() % 900) * (2.0f * HALO_PI / 900.0f));
+    const float r_out = fminf(HALO_W, HALO_H) * 0.42f * (0.78f + 0.22f * p);
+    const float thick = fmaxf(12.0f, 18.0f * OTA_K);
+    ota_dot[0].kind = ota_dot[1].kind = ota_dot[2].kind = HI_CIRCLE;
+    ota_dot[0].x = ota_dot[1].x = ota_dot[2].x = CX;
+    ota_dot[0].y = ota_dot[1].y = ota_dot[2].y = CY;
+    ota_dot[0].r = r_out, ota_dot[0].color = 0x4C8DFF, ota_dot[0].alpha = 1, ota_dot[0].on_black = true;
+    ota_dot[1].r = fmaxf(0.0f, r_out - thick), ota_dot[1].color = 0x000000, ota_dot[1].alpha = 1, ota_dot[1].on_black = false;
+    ota_dot[2].r = fmaxf(14.0f, 26.0f * OTA_K) * (0.85f + 0.30f * p), ota_dot[2].color = 0xA8C7FA, ota_dot[2].alpha = 1, ota_dot[2].on_black = true;
+    for (auto &d : ota_dot) halo_item_commit(d);
+  } else {
+    const float dot_step = 22.0f * OTA_K;
+    for (int i = 0; i < 3; i++) {
+      HaloItem &d = ota_dot[i];
+      d.kind = HI_CIRCLE, d.r = fmaxf(4.0f, 6.0f * OTA_K), d.x = CX - dot_step + dot_step * i, d.y = CY + 30 * OTA_K, d.on_black = true;
+      d.color = i == 1 ? 0xA8C7FA : 0x3A3B40, d.alpha = st == OTA_RESTART ? 1 : 0;
+      halo_item_commit(d);
+    }
   }
 }
 
