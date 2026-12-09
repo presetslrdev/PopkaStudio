@@ -30,8 +30,10 @@ class TestStudioPcMon(unittest.TestCase):
             # Copy minimal template files needed by write_sketch
             os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
             studio.write_sketch(proj, tmp)
-            layers_h = open(os.path.join(tmp, "layers.h"), encoding="utf-8").read()
-            halo_conf = open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8").read()
+            with open(os.path.join(tmp, "layers.h"), encoding="utf-8") as f:
+                layers_h = f.read()
+            with open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8") as f:
+                halo_conf = f.read()
             self.assertIn("#define FN_PCMON 1", layers_h)
             self.assertIn("FL_PCMON", layers_h)
             self.assertIn("gl_pc_n44", halo_conf)
@@ -42,8 +44,10 @@ class TestStudioPcMon(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build")) as tmp:
             os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
             studio.write_sketch(proj, tmp)
-            layers_h = open(os.path.join(tmp, "layers.h"), encoding="utf-8").read()
-            halo_conf = open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8").read()
+            with open(os.path.join(tmp, "layers.h"), encoding="utf-8") as f:
+                layers_h = f.read()
+            with open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8") as f:
+                halo_conf = f.read()
             self.assertIn("#define FN_PCMON 0", layers_h)
             self.assertNotIn("gl_pc_n44", halo_conf)
 
