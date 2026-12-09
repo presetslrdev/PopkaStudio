@@ -131,7 +131,8 @@ enum : uint8_t {
   FL_VPART,     // a part of Vacuum's screen (the robot, the status, the slider, a word, a room…): where it stands, its size,
                 // its colors and font — the screen's Vacuum draws it (vacuum.h VP_*); itself it draws nothing
   FL_PHONE,     // Phone: pairing with the phone app, a screen of its own (settings.h, phone.h; only with System → App)
-  FL_PRESENCE   // who is home: two people, Bedroom / Kitchen / Living room / Away, a look of three (presence.h; the square)
+  FL_PRESENCE,  // who is home: two people, Bedroom / Kitchen / Living room / Away, a look of three (presence.h; the square)
+  FL_PCMON      // PC Monitor: CPU/GPU temperatures and fan speeds over USB Serial (settings.h, pcmon.h)
 };
 static inline bool fl_wxw(uint8_t k) {  // a weather widget (wxwidgets.h)
   return k >= FL_WXDIGITS && k <= FL_WXWEEK;
@@ -599,6 +600,9 @@ static inline bool fl_section(uint8_t k) {
 #endif
 #if HAS_PHONE
          || k == FL_PHONE
+#endif
+#if HAS_PCMON
+         || k == FL_PCMON
 #endif
       ;
 }

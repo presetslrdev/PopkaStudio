@@ -122,6 +122,9 @@ void setup() {
   energy_build();        // the command energy
   steps_build();         // the chip's pedometer, today's steps from flash
   live_build();          // the command live (the editor's Live)
+#if HAS_PCMON
+  pcmon_build_cmd();     // the command pc (PC Monitor temperatures & fans)
+#endif
   hello_build();         // the command hello (the editor: is this board ours, and which project)
   setenv("TZ", TZ, 1), tzset();
   // The time from the computer: studio.py sends "time <seconds since 1970, UTC>" after Flash (also with Wi-Fi: the

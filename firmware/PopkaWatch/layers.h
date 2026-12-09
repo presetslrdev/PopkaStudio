@@ -30,6 +30,7 @@
 #define FN_POMODORO 0
 #define FN_VACUUM 0
 #define FN_PHONE 0
+#define FN_PCMON 0
 #define FN_VIDEO 0
 // The Radio (radio.h, radio_net.h): only with its layer — it needs Wi-Fi (on with it) and not Bluetooth
 #define FN_RADIO 0
