@@ -368,6 +368,10 @@ const sysRows = () => FN_ROWS.filter((id) => allowed('functions', id) && (id !==
 const sysCount = () => { const r = sysRows(); return `${r.filter((id) => fnRow(id).on).length}/${r.length}`; };
 function sysSub(id) {
   const f = fnRow(id);
+  if (id === 'screen') {
+    const pct = Math.round((f.bright ?? 180) * 100 / 255);
+    return f.rot180 ? `${pct}% · 180°` : `${pct}%`;
+  }
   if (!f.on) return 'Off';
   if (id === 'aod') return 'After ' + ((AFTER.find(([v]) => v === f.idle) || [])[1] || f.idle + ' s');
   if (id === 'buttons') return ['pwr', 'boot'].filter((b) => fnOf(b).on && !(b === 'pwr' && lacks('pwr'))).map((b) => b.toUpperCase()).join(' · ');
@@ -381,9 +385,9 @@ function sysMenu() {
   return h('div', { class: 'shelf sys', role: 'menu', 'aria-label': 'System' }, ...sysRows().map((id) => {
     const f = fnRow(id), picked = state.sel?.type === 'fn' && fnRowOf(state.sel.id) === id;
     const b = h('button', { class: 'sys-row' + (f.on ? '' : ' off') + (picked ? ' sel' : ''), role: 'menuitem' },
-      h('span', { class: 'sys-ic', html: ICON[id === 'wx' && isApp() ? 'app' : id] }),
+      h('span', { class: 'sys-ic', html: ICON[id === 'wx' && isApp() ? 'app' : id === 'screen' ? 'display' : id] }),
       h('span', { class: 'sys-txt' }, h('span', { class: 'sys-name' }, f.name), h('span', { class: 'sys-sub' }, sysSub(id))),
-      h('span', { class: 'sys-st' }, f.on ? 'On' : 'Off'));
+      h('span', { class: 'sys-st' }, id === 'screen' ? (f.rot180 ? '180°' : '0°') : (f.on ? 'On' : 'Off')));
     b.addEventListener('click', () => select({ type: 'fn', id }));
     return b;
   }));
@@ -723,7 +727,7 @@ export function renderFunctions() {
 }
 
 // The rows: the buttons are one row — Buttons (both on its switch, each its own action in Properties)
-const FN_ROWS = ['aod', 'buttons', 'wifi', 'bt', 'wx', 'rx'];
+const FN_ROWS = ['screen', 'aod', 'buttons', 'wifi', 'bt', 'wx', 'rx'];
 // Receiver (the passport's "receiver" — the 4B; receiver.h): the board's room, as the Presence layer names them
 const RX_ROOMS = [['bed', 'Bedroom'], ['kitchen', 'Kitchen'], ['living', 'Living room']];
 // System → App (the passport's "wxble": "client" — a watch): the PopkaWatch app on the iPhone is the watch's one gate
@@ -2056,6 +2060,25 @@ function fnProps(id) {
     return [head(ICON.wx, 'Weather', 'Function', toggle(f.on, turn, 'Weather')),
       h('div', { class: 'group' + (f.on ? '' : ' dim-off') },
         h('div', { class: 'wifi-note' }, 'This board is the weather station: it keeps your watch\'s weather fresh over Wi-Fi (its cities come from the watch), shares it over Bluetooth and shows it — with the watch\'s battery.'))];
+  }
+  if (id === 'screen') {
+    let brightTimer = null;
+    const sendDisplay = (body) => fetch('/api/board/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+    return [head(ICON.display, 'Display', 'Screen'),
+      h('div', { class: 'group' },
+        slider('Brightness', () => Math.round((fnOf('screen').bright ?? 180) * 100 / 255),
+          (v, key) => {
+            const bright = Math.max(5, Math.min(255, Math.round(v * 255 / 100)));
+            setFn('screen', { bright, on: true }, { key });
+            clearTimeout(brightTimer);
+            brightTimer = setTimeout(() => sendDisplay({ bright }), 80);
+          }, { min: 5, max: 100, unit: '%', key: 'scr-bright', wide: true }),
+        h('div', { class: 'switch-row' }, h('label', {}, 'Rotate 180°'),
+          toggle(!!fnOf('screen').rot180, (v) => {
+            set({ rot180: v, on: true });
+            sendDisplay({ rot180: v });
+          }, 'Rotate 180°')),
+        h('div', { class: 'wifi-note' }, 'Applied live over USB and saved into firmware on Load.'))];
   }
   if (id === 'rx') {
     return [head(ICON.rx, 'Receiver', 'Function', toggle(f.on, (on) => set({ on }), 'Receiver')),

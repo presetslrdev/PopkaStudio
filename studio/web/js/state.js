@@ -538,6 +538,7 @@ export const FUNCTIONS = {
   wx: { name: 'Weather', on: false, every: 15, beacon: 0 },  // beacon — Presence (the passport's "beacon": the 2.06)
   // A room's receiver (the passport's "receiver": the 4B; receiver.h): hears the watch's beacon — who is home
   rx: { name: 'Receiver', on: false, room: 'living' },
+  screen: { name: 'Display', on: true, bright: 180, rot180: false },
 };
 // The time (studio.py: ZONES, TIME): the zone the board keeps (iana — for the page's copies of the board) and 12 or
 // 24 hours. From Wi-Fi (the Wi-Fi function on) or from the computer (over USB after Flash)

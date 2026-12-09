@@ -22,6 +22,8 @@
 #define FN_WAKE_TAP 1
 #define FN_WAKE_RAISE 1
 #define FN_WAKE_BTN 1
+#define FN_BRIGHT 180
+#define FN_ROT180 0
 // HaloWatch's Settings sections (settings.h): only with their layer
 #define FN_DISPLAY 0
 #define FN_BATTERY 0
