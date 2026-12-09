@@ -127,7 +127,7 @@ KINDS = {"date": 0, "clock": 1, "weather": 2,                                   
          "rbrowse": 52, "rfolder": 53, "rvolume": 54,
          "wxdigits": 55, "wxcurve": 56, "wxbaro": 57, "wxwear": 58, "wxbuddy": 59, "wxpixel": 60, "wxweek": 61,
          "pomodoro": 62, "agent": 63, "morph": 64, "flow": 65, "shift": 66, "fpart": 67, "vacuum": 68,
-         "vpart": 69, "phone": 70, "presence": 71}
+         "vpart": 69, "phone": 70, "presence": 71, "pcmon": 72}
 # The weather widgets (wxwidgets.h; web/mockups/weather-widgets.html, the variants the user kept on 14 Nov 2026): the
 # round board's; only those a project has go into its firmware (FN_WXW: a bit a widget, from wxdigits)
 WXW = ("wxdigits", "wxcurve", "wxbaro", "wxwear", "wxbuddy", "wxpixel", "wxweek")
@@ -404,6 +404,7 @@ DEFAULTS = {
     "vacuum": {"name": "Vacuum", "look": "pages", "order": "mode,status,rooms", "color": "#FFB547", "color2": "#7CC4FF", "color3": "#6DD58C"},
     # Phone (phone.h): pairing with the phone app — the boards with System → App (the 2.06, the round 1.75C / 1.75G)
     "phone": {"name": "Phone"},
+    "pcmon": {"name": "PC Monitor"},
     # Who is home (presence.h; Layers → Presence, the square's): its look, the two people's names and colors, the demo
     "presence": {"name": "Presence", "look": "list", "text": "Slava", "subtitle": "Nastya", "color": "#7CC4FF",
                  "color2": "#FF9EC4", "demo": True},
@@ -916,6 +917,9 @@ PHONE_FONTS = ["font  gl_ph_t28   GoogleSansFlex.ttf  28  latin punct  @wght=660
                "font  gl_ph_ic22  fa-solid-900.ttf    22  0xf00c   # Phone: a step done",
                "font  gl_ph_ic60  fa-solid-900.ttf    60  0xf00c   # Phone: paired"]
 WATCH_APP_FONTS["phone"] = ROUND_APP_FONTS["phone"] = PHONE_FONTS
+# PC Monitor (pcmon.h): large CPU/GPU temperature digits (scaled automatically for jc3636 and compact boards)
+PCMON_FONTS = ["font  gl_pc_n44   GoogleSansFlex.ttf  44  digits \"°-\" @wght=660,ROND=100   # PC Monitor: temperatures"]
+ROUND_APP_FONTS["pcmon"] = RECT_APP_FONTS["pcmon"] = PCMON_FONTS
 ROUND_APP_FONTS["radio"] = [  # the Radio (radio.h): names and songs from anywhere in the world
     f"font  gl_ra_n52   GoogleSansFlex.ttf  52  {RADIO_LETTERS} @wght=620,wdth=104,ROND=100 +else=Nunito.ttf:700   # Radio: the station (big)",
     f"font  gl_ra_n32   GoogleSansFlex.ttf  32  {RADIO_LETTERS} @wght=620,wdth=104,ROND=100 +else=Nunito.ttf:700   # Radio: a long station, the lists' heads",
@@ -1655,6 +1659,15 @@ class LiveLink:
         # key (a watch with another studio's key)
         self.state, self.needs = "off", []
         self.paused, self.holding, self.seen, self.thread = 0, False, 0.0, None
+        self.extra_lines = []
+
+    def push_extra(self, line):
+        with self.cv:
+            if not self.holding:
+                return False
+            self.extra_lines = [line]  # keep only newest telemetry frame
+            self.cv.notify_all()
+            return True
 
     def holds_usb(self):
         """Live on over USB: the port is its (BoardWatch doesn't ask it)."""
@@ -1831,6 +1844,10 @@ class LiveLink:
                 said = False  # (it answered hello: ours, or "unknown command" — ours, older)
                 self.mark("connecting")
             try:
+                with self.cv:
+                    extras, self.extra_lines = self.extra_lines, []
+                for ex in extras:
+                    link.write((ex if ex.endswith("\n") else ex + "\n").encode("ascii", "ignore"))
                 buf += link.read(4096)
                 now = time.time()
                 while b"\n" in buf:
@@ -1903,6 +1920,122 @@ class LiveLink:
 
 
 live = LiveLink()
+
+
+def _pcmon_mod():
+    tools_dir = os.path.join(ROOT, "tools")
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import pc_monitor  # type: ignore
+    return pc_monitor
+
+
+class PcMonitorLink:
+    """Streams PC temperatures and fan speeds over USB Serial without contending with LiveLink or Load/Check."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.on = False
+        self.port = ""
+        self.source = "auto"
+        self.last_snap = None
+        self.last_line = ""
+        self.last_ms = 0.0
+        self.webhook_until = 0.0
+        self.thread = None
+
+    def status(self):
+        with self.lock:
+            return {
+                "on": self.on,
+                "port": self.port,
+                "source": self.last_snap.source if self.last_snap else self.source,
+                "snapshot": self.last_snap.to_dict() if self.last_snap else None,
+                "line": self.last_line.strip(),
+            }
+
+    def ingest_webhook(self, data):
+        pm = _pcmon_mod()
+        snap = pm.parse_phonebox_json(data if isinstance(data, dict) else {})
+        line = pm.format_pc_line(snap)
+        with self.lock:
+            self.last_snap = snap
+            self.last_line = line
+            self.last_ms = time.time()
+            self.webhook_until = self.last_ms + 10.0
+        if live.holds_usb():
+            live.push_extra(line)
+        return self.status()
+
+    def set(self, on, port="", source="auto"):
+        with self.lock:
+            self.on = bool(on)
+            if port:
+                self.port = port
+            if source:
+                self.source = source
+            if self.on and (self.thread is None or not self.thread.is_alive()):
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+        return self.status()
+
+    def _run(self):
+        pm = _pcmon_mod()
+        ser, ser_port = None, ""
+        try:
+            while True:
+                with self.lock:
+                    if not self.on:
+                        return
+                    req_port, src, wh_until, wh_line = self.port, self.source, self.webhook_until, self.last_line
+                now = time.time()
+                if now < wh_until and wh_line:
+                    line = wh_line
+                else:
+                    snap = pm.collect_snapshot(source=src)
+                    line = pm.format_pc_line(snap)
+                    with self.lock:
+                        self.last_snap = snap
+                        self.last_line = line
+                        self.last_ms = now
+                if live.holds_usb():
+                    if ser is not None:
+                        with contextlib.suppress(Exception):
+                            ser.close()
+                        ser, ser_port = None, ""
+                    live.push_extra(line)
+                elif live.paused or port_user.get("what"):
+                    if ser is not None:
+                        with contextlib.suppress(Exception):
+                            ser.close()
+                        ser, ser_port = None, ""
+                else:
+                    target = req_port or next((p["port"] for p in usb_ports()), "")
+                    if target and not target.startswith("wifi:"):
+                        try:
+                            import serial as pyserial  # type: ignore
+
+                            if ser is None or not ser.is_open or ser_port != target:
+                                if ser is not None:
+                                    with contextlib.suppress(Exception):
+                                        ser.close()
+                                ser = pyserial.Serial(target, 115200, timeout=0.1, write_timeout=0.3)
+                                ser_port = target
+                            ser.write(line.encode("ascii", "ignore"))
+                            ser.flush()
+                        except Exception:
+                            if ser is not None:
+                                with contextlib.suppress(Exception):
+                                    ser.close()
+                            ser, ser_port = None, ""
+                time.sleep(1.5)
+        finally:
+            if ser is not None:
+                with contextlib.suppress(Exception):
+                    ser.close()
+
+
+pcmon = PcMonitorLink()
 
 
 def board_command(cmd, until, seconds):
@@ -2498,6 +2631,7 @@ def write_sketch(project, folder, meta=None):
           f"#define FN_POMODORO {1 if pomo else 0}",
           f"#define FN_VACUUM {1 if shade_vac or any(layer['type'] == 'vacuum' and not layer['hidden'] for layer in all_layers) else 0}",
           f"#define FN_PHONE {1 if any(layer['type'] == 'phone' for layer in all_layers) else 0}",
+          f"#define FN_PCMON {1 if any(layer['type'] == 'pcmon' for layer in all_layers) else 0}",
           *(["// Pomodoro's starting settings (pomodoro.h): minutes, the long break after N, the alert, Auto-start",
              f"#define FN_PM_FOCUS {pomo['pm_focus']}", f"#define FN_PM_SHORT {pomo['pm_short']}",
              f"#define FN_PM_LONG {pomo['pm_long']}", f"#define FN_PM_AFTER {pomo['pm_after']}",
@@ -4260,6 +4394,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"boards": BOARDS, "ports": boards.status() + wifiwatch.status()})
         if url.path == "/api/live":
             return self.send(200, live.status())
+        if url.path == "/api/pcmon":
+            return self.send(200, pcmon.status())
         if url.path == "/api/shades":  # ?board= — its saved presets and the repository's built-in ones
             board = (q.get("board") or [""])[0]
             return self.send(200, {"mine": [p for p in shades_load() if p.get("board") == board],
@@ -4445,6 +4581,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 project = data.get("project") if isinstance(data.get("project"), dict) else None
                 port = str(data.get("port") or "")  # (a watch on Wi-Fi — "wifi:<MAC>": Live over Wi-Fi, as a Load)
                 return self.send(200, live.set(bool(data.get("on")), port, project))
+            if url.path == "/api/pcmon":  # control {"on", "port", "source"} or PhoneBox webhook {"cpuTemp", ...}
+                if any(k in data for k in ("cpuTemp", "gpuTemp", "cpu_c", "gpu_c", "fans", "sensors", "Children")):
+                    return self.send(200, pcmon.ingest_webhook(data))
+                return self.send(200, pcmon.set(bool(data.get("on")), str(data.get("port") or ""), str(data.get("source") or "auto")))
             if url.path == "/api/check":  # {"port"} — what the board is (it restarts; nothing written)
                 port = data.get("port") or next((p["port"] for p in usb_ports()), "")
                 if port.startswith("wifi:"):

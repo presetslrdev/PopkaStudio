@@ -1,0 +1,66 @@
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "studio"))
+
+import studio  # noqa: E402
+
+
+class TestStudioPcMon(unittest.TestCase):
+    def test_kind_and_fonts_registered(self):
+        self.assertEqual(studio.KINDS.get("pcmon"), 72)
+        self.assertIn("pcmon", studio.DEFAULTS)
+        self.assertIn("pcmon", studio.ROUND_APP_FONTS)
+        self.assertIn("pcmon", studio.RECT_APP_FONTS)
+        self.assertTrue(any("gl_pc_n44" in line for line in studio.ROUND_APP_FONTS["pcmon"]))
+        self.assertTrue(any("gl_pc_n44" in line for line in studio.RECT_APP_FONTS["pcmon"]))
+
+    def test_write_sketch_emits_fn_pcmon_and_font(self):
+        proj = studio.halowatch_project()
+        proj["board"] = "jc3636"
+        proj["screens"].append({
+            "id": "pcmon_scr",
+            "name": "PC Monitor",
+            "layers": [{"id": "pcmon1", "type": "pcmon", "name": "PC Monitor"}],
+        })
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build")) as tmp:
+            # Copy minimal template files needed by write_sketch
+            os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
+            studio.write_sketch(proj, tmp)
+            layers_h = open(os.path.join(tmp, "layers.h"), encoding="utf-8").read()
+            halo_conf = open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8").read()
+            self.assertIn("#define FN_PCMON 1", layers_h)
+            self.assertIn("FL_PCMON", layers_h)
+            self.assertIn("gl_pc_n44", halo_conf)
+
+    def test_write_sketch_omits_fn_pcmon_when_unused(self):
+        proj = studio.halowatch_project()
+        proj["board"] = "jc3636"
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build")) as tmp:
+            os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
+            studio.write_sketch(proj, tmp)
+            layers_h = open(os.path.join(tmp, "layers.h"), encoding="utf-8").read()
+            halo_conf = open(os.path.join(tmp, "assets/halo.conf"), encoding="utf-8").read()
+            self.assertIn("#define FN_PCMON 0", layers_h)
+            self.assertNotIn("gl_pc_n44", halo_conf)
+
+    def test_pcmon_link_webhook_ingest(self):
+        link = studio.PcMonitorLink()
+        res = link.ingest_webhook({
+            "cpuTemp": 61,
+            "gpuTemp": 68,
+            "cpuLoad": 42,
+            "gpuLoad": 80,
+            "fans": [{"name": "CPU", "rpm": 1500, "percent": 60}],
+        })
+        self.assertEqual(res["snapshot"]["cpu_c"], 61)
+        self.assertEqual(res["snapshot"]["gpu_c"], 68)
+        self.assertEqual(res["source"], "phonebox")
+        self.assertTrue(res["line"].startswith("pc 61 68 42 80 1 CPU:1500:60 "))
+
+
+if __name__ == "__main__":
+    unittest.main()
