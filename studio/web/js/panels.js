@@ -1847,7 +1847,8 @@ function zoneOptions() {
   return ZONES.map(([n]) => [n, n === 'Auto' ? `Auto (${utc})` : n]);
 }
 function sendBoardDisplay(body) {
-  fetch('/api/board/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {});
+  const port = document.getElementById('board-port')?.value || '';
+  fetch('/api/board/display', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ port, ...body }) }).catch(() => {});
 }
 function timeGroup() {
   return h('div', { class: 'group' }, h('h3', {}, 'Time'),
