@@ -361,7 +361,8 @@ FUNCTIONS = {"aod": {"on": False, "idle": 15, "bright": 24, "tap": True, "raise"
              "wx": {"on": False, "every": 15, "beacon": 0},
              # A room's receiver (the passport's "receiver" — the 4B; System → Receiver; receiver.h): the board hears
              # the watch's beacon — the watch's owner is home, in this board's room (the Presence layer's first person)
-             "rx": {"on": False, "room": "living"}}
+             "rx": {"on": False, "room": "living"},
+             "screen": {"on": True, "bright": 180, "rot180": False}}
 RX_ROOMS = ("bed", "kitchen", "living")  # (presence.h PR_KEYS — the same order)
 # Wi-Fi (HaloClock: the time from the internet) and Bluetooth (bt.h) — off: not in the firmware at all. The time (the
 # page: state.js ZONES, TIME): the zone (POSIX TZ for the board) and 12 or 24 hours; without Wi-Fi the board gets the
@@ -1295,6 +1296,10 @@ def clean_functions(project):
         elif "room" in f:
             f["room"] = got.get("room") if got.get("room") in RX_ROOMS else f["room"]
             f["on"] = f["on"] and bool(passport(project.get("board")).get("receiver"))
+        elif "rot180" in f:
+            f["on"] = True
+            f["bright"] = int(min(max(float(got.get("bright", f["bright"])), 5), 255))
+            f["rot180"] = bool(got.get("rot180", f["rot180"]))
     if not (out["aod"]["tap"] or out["aod"]["raise"] or out["aod"]["btn"]):  # (no way to wake: buttons do)
         out["aod"]["btn"] = True
     if out["wifi"]["on"] and out["bt"]["on"] and not passport(project.get("board")).get("coex"):
@@ -1983,7 +1988,16 @@ class PcMonitorLink:
         self.last_ms = 0.0
         self.paused = 0
         self.holding = False
+        self.extra_lines = []
         self.thread = None
+
+    def push_extra(self, line):
+        with self.cv:
+            if not self.holding:
+                return False
+            self.extra_lines.append(line)
+            self.cv.notify_all()
+            return True
 
     def status(self):
         with self.cv:
@@ -2085,6 +2099,10 @@ class PcMonitorLink:
                                 with self.cv:
                                     self.holding = True
                             ser.write(line.encode("ascii", "ignore"))
+                            with self.cv:
+                                extras, self.extra_lines = self.extra_lines, []
+                            for ex in extras:
+                                ser.write((ex if ex.endswith("\n") else ex + "\n").encode("ascii", "ignore"))
                             ser.flush()
                         except Exception:
                             close_ser()
@@ -2683,6 +2701,8 @@ def write_sketch(project, folder, meta=None):
           f"#define FN_WAKE_TAP {1 if fn['aod']['tap'] else 0}",
           f"#define FN_WAKE_RAISE {1 if can_raise else 0}",
           f"#define FN_WAKE_BTN {1 if fn['aod']['btn'] or not (fn['aod']['tap'] or can_raise) else 0}",
+          f"#define FN_BRIGHT {fn['screen']['bright']}",
+          f"#define FN_ROT180 {1 if fn['screen']['rot180'] else 0}",
           "// HaloWatch's Settings sections (settings.h): only with their layer",
           f"#define FN_DISPLAY {1 if any(layer['type'] == 'display' for layer in all_layers) else 0}",
           f"#define FN_BATTERY {1 if any(layer['type'] == 'battery' for layer in all_layers) else 0}",
@@ -4643,6 +4663,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 project = data.get("project") if isinstance(data.get("project"), dict) else None
                 port = str(data.get("port") or "")  # (a watch on Wi-Fi — "wifi:<MAC>": Live over Wi-Fi, as a Load)
                 return self.send(200, live.set(bool(data.get("on")), port, project))
+            if url.path == "/api/board/display":  # {"bright": 5..255, "rot180": bool, "port": ""} — live USB display control
+                cmds = []
+                if "bright" in data:
+                    cmds.append(f"bright {int(min(max(float(data['bright']), 5), 255))}")
+                if "rot180" in data:
+                    cmds.append(f"rotate {2 if data['rot180'] else 0}")
+                sent = False
+                if cmds:
+                    if live.holds_usb():
+                        for cmd in cmds:
+                            live.push_extra(cmd)
+                        sent = True
+                    elif pcmon.holding:
+                        for cmd in cmds:
+                            pcmon.push_extra(cmd)
+                        sent = True
+                    else:
+                        target = str(data.get("port") or "") or next((p["port"] for p in usb_ports()), "")
+                        if target and not target.startswith("wifi:"):
+                            with contextlib.suppress(Exception):
+                                with live.pause():
+                                    with board_open(target) as ser:
+                                        for cmd in cmds:
+                                            ser.write((cmd + "\n").encode("ascii"))
+                                        ser.flush()
+                                        sent = True
+                return self.send(200, {"ok": True, "sent": sent, "cmds": cmds})
             if url.path == "/api/pcmon":  # control {"on", "port", "source", "autostart"} or PhoneBox webhook {"cpuTemp", ...}
                 if any(k in data for k in ("cpuTemp", "gpuTemp", "cpu_c", "gpu_c", "fans", "sensors", "Children")):
                     return self.send(200, pcmon.ingest_webhook(data))

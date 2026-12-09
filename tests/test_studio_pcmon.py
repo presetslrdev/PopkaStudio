@@ -73,6 +73,18 @@ class TestStudioPcMon(unittest.TestCase):
         proj["screens"].append({"id": "pcmon_scr", "name": "PC Monitor", "layers": [{"id": "p1", "type": "pcmon"}]})
         self.assertTrue(studio.project_has_pcmon(proj))
 
+    def test_display_bright_and_rot180_emitted(self):
+        proj = studio.halowatch_project()
+        proj["board"] = "jc3636"
+        proj.setdefault("functions", {})["screen"] = {"on": True, "bright": 120, "rot180": True}
+        with tempfile.TemporaryDirectory(dir=os.path.join(ROOT, "build")) as tmp:
+            os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
+            studio.write_sketch(proj, tmp)
+            with open(os.path.join(tmp, "layers.h"), encoding="utf-8") as f:
+                layers_h = f.read()
+            self.assertIn("#define FN_BRIGHT 120", layers_h)
+            self.assertIn("#define FN_ROT180 1", layers_h)
+
 
 if __name__ == "__main__":
     unittest.main()

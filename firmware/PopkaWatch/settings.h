@@ -87,7 +87,17 @@ static void dev_build();
 static void dev_tick(float dt);
 static void dev_poll();
 static volatile bool dv_mic_want;
-static int pw_awake_level = 180;  // the panel awake (power.h): Display's slider, else HaloWatch's default (step 7)
+static int pw_awake_level = 180;  // the panel awake (power.h): Display's slider, else FN_BRIGHT / HaloWatch's default
+#ifndef FN_BRIGHT
+#define FN_BRIGHT 180
+#endif
+#ifndef FN_ROT180
+#define FN_ROT180 0
+#endif
+#ifdef HALO_HAS_ROTATE
+void hd_set_rotation(int r);
+int hd_rotation();
+#endif
 static int pw_boot_fn();          // what BOOT does (power.h): Display's hint
 #ifndef HALO_ROUND
 static const FaceLayer *dp_link;  // the Display layer laid out now: where its row About goes (settings_rect.h)
@@ -901,13 +911,30 @@ static void settings_load() {
   hf_tiles(2);  // (Wi-Fi, the card and the JPEG decoder leave the speaker's DMA buffers no room otherwise: measured, boards/p4lcd7/p4-video.md;
                 // the Radio's stream too: "i2s channel not enabled", 6 KB of internal memory left — 15 Nov 2026)
 #endif
+  pw_awake_level = constrain((int)FN_BRIGHT, 5, 255);
+#ifdef HALO_HAS_ROTATE
+  hd_set_rotation(FN_ROT180 ? 2 : 0);
+#endif
 #if HAS_DISPLAY
   dp_prefs.begin("popkawatch", false);
+  const uint32_t dp_stamp = ((uint32_t)constrain((int)FN_BRIGHT, 5, 255)) | ((FN_ROT180 ? 1u : 0u) << 9) | 0xA5000000u;
+  if (dp_prefs.getUInt("def", 0) != dp_stamp) {
+    dp_prefs.putUInt("def", dp_stamp);
+    int best = DP_DEFAULT, best_d = 999;
+    for (int i = 0; i <= DP_STEPS; i++) {
+      const int d = abs((int)DP_LEVEL[i] - pw_awake_level);
+      if (d < best_d) best_d = d, best = i;
+    }
+    dp_prefs.putUChar("bright", (uint8_t)best);
+#ifdef HALO_HAS_ROTATE
+    dp_prefs.putUChar("rot", FN_ROT180 ? 2 : 0);
+#endif
+  }
   dp_value = dp_saved = dp_seen = constrain((int)dp_prefs.getUChar("bright", DP_DEFAULT), 0, DP_STEPS);
 #ifdef HALO_HAS_ROTATE
-  hd_set_rotation(dp_prefs.getUChar("rot", 0) == 2 ? 2 : 0);  // rotation persists across reboots
+  hd_set_rotation(dp_prefs.getUChar("rot", FN_ROT180 ? 2 : 0) == 2 ? 2 : 0);  // rotation persists across reboots
 #endif
-  dp_shown = dp_from = dp_value, pw_awake_level = DP_LEVEL[dp_value];
+  dp_shown = dp_from = dp_value, pw_awake_level = dp_prefs.getUInt("def", 0) == dp_stamp && dp_value == constrain((int)dp_prefs.getUChar("bright", DP_DEFAULT), 0, DP_STEPS) ? pw_awake_level : DP_LEVEL[dp_value];
 #ifdef DP_FINE
   {  // (between the steps — when it is the saved step's own: a step saved later by Settings drops it)
     const float f = dp_prefs.getFloat("brightf", -1);
