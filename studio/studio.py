@@ -3537,33 +3537,75 @@ class WifiWatch:
             pass
         return out
 
+    @staticmethod
+    def local_ips():
+        """Non-loopback IPv4 addresses on this host (for binding per-interface broadcast sockets on multi-homed Windows)."""
+        ips = set()
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(("10.255.255.255", 1))
+                ip = probe.getsockname()[0]
+                if not ip.startswith(("127.", "169.254.")):
+                    ips.add(ip)
+        except OSError:
+            pass
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ip = info[4][0]
+                if not ip.startswith(("127.", "169.254.")):
+                    ips.add(ip)
+        except OSError:
+            pass
+        return sorted(ips)
+
     def run(self):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind(("", 0))
-        sock.settimeout(0.3)
+        socks = {}  # bind_ip -> socket ("" for wildcard + each local IPv4 so VPNs don't hijack LAN broadcasts)
         last = 0.0
         while True:
             try:
                 now = time.time()
                 if now - self.wanted < 30 and now - last > 2:  # (nobody looks: quiet)
+                    ips = self.local_ips()
+                    want_binds = {"", *ips}
+                    for b in list(socks):
+                        if b not in want_binds:
+                            with contextlib.suppress(OSError):
+                                socks.pop(b).close()
+                    for b in want_binds:
+                        if b not in socks:
+                            try:
+                                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                                s.bind((b, 0))
+                                s.setblocking(False)
+                                socks[b] = s
+                            except OSError:
+                                pass
                     with self.lock:
                         known = [w["ip"] for w in self.seen.values()]
-                    for addr in self.targets(known):
-                        with contextlib.suppress(OSError):
-                            sock.sendto(b"POPKA?\n", (addr, OTA_HELLO))
+                    for b, s in list(socks.items()):
+                        addrs = {b.rsplit(".", 1)[0] + ".255", "255.255.255.255"} if b else self.targets(known)
+                        for addr in addrs:
+                            with contextlib.suppress(OSError):
+                                s.sendto(b"POPKA?\n", (addr, OTA_HELLO))
                     last = now
-                try:
-                    data, (ip, _) = sock.recvfrom(1024)
-                except socket.timeout:
-                    continue
-                line = data.decode("utf-8", "replace").strip()
-                check = BoardWatch.parse(line)
-                kv = dict(x.split("=", 1) for x in line.split()[2:] if "=" in x)
-                mac = kv.get("mac", "").upper()
-                if check and mac and kv.get("ota") == "1":
-                    with self.lock:
-                        self.seen[mac] = {"ip": ip, "at": time.time(), "check": check}
+                got = False
+                for s in list(socks.values()):
+                    while True:
+                        try:
+                            data, (ip, _) = s.recvfrom(1024)
+                        except (BlockingIOError, OSError):
+                            break
+                        got = True
+                        line = data.decode("utf-8", "replace").strip()
+                        check = BoardWatch.parse(line)
+                        kv = dict(x.split("=", 1) for x in line.split()[2:] if "=" in x)
+                        mac = kv.get("mac", "").upper()
+                        if check and mac and kv.get("ota") == "1":
+                            with self.lock:
+                                self.seen[mac] = {"ip": ip, "at": time.time(), "check": check}
+                if not got:
+                    time.sleep(0.15)
             except Exception:  # noqa: BLE001 — never let it die (no network for a moment)
                 time.sleep(1)
 
