@@ -1555,14 +1555,37 @@ function layerProps(stage, l) {
       name('text'), color('Color', () => l.color, upd('color'), 'color'),
       name('subtitle'), color('Color', () => l.color2, upd('color2'), 'color2')));
   } else if (l.type === 'agent') {  // (its look: Dot face or Dot orb; a mood of that look, or all of them in turn)
+    const agNote = h('div', { class: 'wifi-note' }, 'Checking Antigravity & Codex…');
+    let agState = { on: true, source: 'both' };
+    const agSync = (body) => fetch('/api/agent', {
+      method: body ? 'POST' : 'GET',
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ port: document.getElementById('board-port')?.value || '', ...body }) } : {}),
+    }).then((r) => r.json()).then((d) => {
+      agState = d;
+      const parts = [];
+      if (d.antigravity) parts.push(`Antigravity: ${d.antigravity.mood}`);
+      if (d.codex) parts.push(`Codex: ${d.codex.mood}`);
+      const dst = d.sent_to ? ` → ${d.sent_to}` : (d.error ? ` (${d.error})` : '');
+      agNote.textContent = d.on ? `${parts.join(' · ') || d.mood}${dst}` : 'Live AI sync is off.';
+    }).catch(() => { agNote.textContent = 'PopkaStudio server unavailable.'; });
+    agSync(null);
     groups.push(h('div', { class: 'group' }, h('h3', {}, 'Agent'),
       segmented('Look', () => l.look, AGENT_LOOKS, (v) => change(() => {
         if (l.mood !== 'all' && !AGENT_MOODS[v].some(([m]) => m === l.mood)) l.mood = 'idle';  // (a mood the other look hasn't)
         l.look = v;
       }, { structure: true })),
-      choice('Mood', l.mood, [...AGENT_MOODS[l.look], ['all', 'All in turn']], (v) => change(() => { l.mood = v; }, { structure: true })),
+      choice('Mood', l.mood, [...AGENT_MOODS[l.look], ['all', 'All in turn']], (v) => {
+        change(() => { l.mood = v; }, { structure: true });
+        agSync({ mood: v });
+      }),
       scale('Size'),
       color('Dots', () => l.color, upd('color'), 'color')));
+    groups.push(h('div', { class: 'group' }, h('h3', {}, 'Live AI Status'),
+      h('div', { class: 'switch-row' }, h('label', {}, 'Antigravity & Codex'),
+        toggle(true, (on) => agSync({ on }), 'Antigravity & Codex')),
+      segmented('Source', () => agState.source || 'both', [['both', 'Both'], ['antigravity', 'Antigravity'], ['codex', 'Codex']],
+        (source) => agSync({ on: true, source })),
+      agNote));
   } else if (l.type === 'morph') {  // Dot morph (morph.h): what it shows, how its dots fly, their colors; Send — the text
     const again = () => { l.replay = ((l.replay ?? 0) + 1) % 64; };  // (the same picture: its dots flow again)
     const say = h('input', { type: 'text', spellcheck: 'false', maxlength: '60', 'aria-label': 'Text' });

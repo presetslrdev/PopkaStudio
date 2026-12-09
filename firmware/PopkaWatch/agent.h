@@ -625,9 +625,18 @@ static void ag_command(const char *a) {
     if (!strcmp(a, "next")) m = 13;
     else if (!strcmp(a, "all")) m = 12;
     else if (*a >= '0' && *a <= '9') m = atoi(a) % AG_MOODS;
-    else
+    else {
       for (int k = 0; k < AG_MOODS; k++)
         if (!strcmp(a, AG_NAMES[look][k])) m = k;
+      if (m < 0 && look == AG_FACE) {  // map orb-only AI states onto expressive Dot face moods
+        if (!strcmp(a, "think")) m = 7;         // confused
+        else if (!strcmp(a, "search")) m = 5;   // surprised
+        else if (!strcmp(a, "speak")) m = 1;    // happy
+        else if (!strcmp(a, "listen")) m = 8;   // wink
+        else if (!strcmp(a, "error")) m = 3;    // angry
+        else if (!strcmp(a, "sleep")) m = 9;    // bored
+      }
+    }
     ag_cmd[look] = m;
   }
   ag_cmd_seq++;

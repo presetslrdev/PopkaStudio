@@ -3716,6 +3716,152 @@ def ota_identify(ip):
                                else f"The watch said: {said or 'nothing'}")
 
 
+def ota_agent(ip, mood):
+    """Set the Agent layer mood on a watch at ip over Wi-Fi (ota.h AGENT)."""
+    import hashlib
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(mood or ""))[:20]
+    if not clean:
+        return
+    with socket.create_connection((ip, OTA_PORT), timeout=3) as c:
+        f = c.makefile("rb")
+        hello = f.readline().decode("utf-8", "replace").split()
+        if len(hello) != 3 or hello[0] != "POPKA-OTA":
+            raise RuntimeError("The watch didn't answer as PopkaStudio's")
+        proof = hashlib.sha256(f"{ota_key()}:{hello[2]}".encode()).hexdigest()
+        c.sendall(f"AGENT {proof} {clean}\n".encode())
+        said = f.readline().decode("utf-8", "replace").strip()
+        if said != "OK":
+            raise RuntimeError(f"Agent over Wi-Fi failed: {said or 'no answer'}")
+
+
+class AgentLink:
+    """Streams live Antigravity & Codex status to the board's Agent layer over Wi-Fi (ota.h AGENT) or USB."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.on = False
+        self.source = "both"  # both | antigravity | codex
+        self.port = ""
+        self.last_mood = ""
+        self.last_sent_at = 0.0
+        self.sent_to = ""
+        self.error = ""
+        self.state = {}
+        self.thread = None
+
+    def _load_mod(self):
+        path = os.path.join(ROOT, "tools", "agent_status.py")
+        spec = importlib.util.spec_from_file_location("popka_agent_status", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _pick_target(self, preferred):
+        if preferred and preferred.startswith("wifi:"):
+            w = wifiwatch.find(preferred)
+            if w:
+                return ("wifi", w["ip"], preferred)
+        wifi_boards = [p for p in wifiwatch.status() if p.get("awake")]
+        if preferred and not preferred.startswith("wifi:"):
+            return ("usb", preferred, preferred)
+        if wifi_boards:
+            return ("wifi", wifi_boards[0]["ip"], wifi_boards[0]["port"])
+        usb = next((p["port"] for p in boards.status() if p.get("state") == "ours"), "")
+        if usb:
+            return ("usb", usb, usb)
+        return (None, "", "")
+
+    def _push(self, mood, preferred=""):
+        kind, addr, label = self._pick_target(preferred)
+        if not kind:
+            return "", "no board online"
+        try:
+            if kind == "wifi":
+                ota_agent(addr, mood)
+                return addr, ""
+            if live.holds_usb():
+                live.push_extra(f"agent {mood}")
+                return addr, ""
+            if pcmon.holding:
+                pcmon.push_extra(f"agent {mood}")
+                return addr, ""
+            with live.pause():
+                with board_open(addr) as ser:
+                    ser.write(f"agent {mood}\n".encode("ascii"))
+                    ser.flush()
+            return addr, ""
+        except Exception as e:  # noqa: BLE001
+            return "", str(e)[:120]
+
+    def _run(self):
+        mod = self._load_mod()
+        while True:
+            with self.lock:
+                on, src, pref = self.on, self.source, self.port
+            if not on:
+                time.sleep(0.5)
+                continue
+            try:
+                st = mod.sample_agents(source=src)
+                mood = st["mood"]
+                now = time.time()
+                need = mood != self.last_mood or (now - self.last_sent_at) > 30
+                sent_to, err = self.sent_to, self.error
+                if need:
+                    sent_to, err = self._push(mood, pref)
+                    if not err:
+                        self.last_mood = mood
+                        self.last_sent_at = now
+                with self.lock:
+                    self.state = st
+                    self.sent_to = sent_to
+                    self.error = err
+            except Exception as e:  # noqa: BLE001
+                with self.lock:
+                    self.error = str(e)[:120]
+            time.sleep(1.5)
+
+    def set(self, on=None, source=None, port=None, mood=None):
+        with self.lock:
+            if on is not None:
+                self.on = bool(on)
+            if source in ("both", "antigravity", "codex"):
+                self.source = source
+            if port is not None:
+                self.port = str(port)
+            if self.on and self.thread is None:
+                self.thread = threading.Thread(target=self._run, daemon=True)
+                self.thread.start()
+            pref = self.port
+        if mood:
+            sent_to, err = self._push(str(mood), pref)
+            with self.lock:
+                self.sent_to, self.error = sent_to, err
+                if not err:
+                    self.last_mood = str(mood)
+                    self.last_sent_at = time.time()
+        return self.status()
+
+    def status(self):
+        with self.lock:
+            return {
+                "on": self.on, "source": self.source, "port": self.port,
+                "mood": self.state.get("mood", self.last_mood or "idle"),
+                "active": self.state.get("active", "none"),
+                "detail": self.state.get("detail", ""),
+                "antigravity": self.state.get("antigravity"),
+                "codex": self.state.get("codex"),
+                "sent_to": self.sent_to, "error": self.error,
+            }
+
+
+agent_link = AgentLink()
+
+
+def project_has_agent(project):
+    return any(l.get("type") == "agent" and not l.get("hidden") for s in (project or {}).get("screens", []) for l in s.get("layers", []))
+
+
 # ---------- The board's check (docs/board-detect.md, step 2): esptool reads, writes nothing ----------
 # The board restarts into its loader for a few seconds (esptool does it over USB), what is read: the chip, its memory
 # and flash (flash-id), the partition table, which app boots (otadata) and its description (esp_app_desc_t) — then a
@@ -4330,6 +4476,8 @@ def flash_steps(project, port, meta=None):
         job_set(state="done", step=f"On the board in {time.time() - t0:.0f} s", progress=100)
         if project_has_pcmon(project):
             pcmon.set(True, port)
+        if project_has_agent(project):
+            agent_link.set(on=True, port=port)
     except Exception as e:  # noqa: BLE001 — anything goes to the page
         job_log(str(e))
         with job_lock:
@@ -4640,6 +4788,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, live.status())
         if url.path == "/api/pcmon":
             return self.send(200, pcmon.status())
+        if url.path == "/api/agent":
+            return self.send(200, agent_link.status())
         if url.path == "/api/shades":  # ?board= — its saved presets and the repository's built-in ones
             board = (q.get("board") or [""])[0]
             return self.send(200, {"mine": [p for p in shades_load() if p.get("board") == board],
@@ -4857,6 +5007,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         ser.flush()
                                         sent = True
                 return self.send(200, {"ok": True, "sent": sent, "cmds": cmds})
+            if url.path == "/api/agent":  # {"on", "source", "port", "mood"} — live Antigravity & Codex status to Agent layer
+                return self.send(200, agent_link.set(
+                    on=data.get("on") if "on" in data else None,
+                    source=data.get("source"),
+                    port=data.get("port") if "port" in data else None,
+                    mood=data.get("mood"),
+                ))
             if url.path == "/api/pcmon":  # control {"on", "port", "source", "autostart"} or PhoneBox webhook {"cpuTemp", ...}
                 if any(k in data for k in ("cpuTemp", "gpuTemp", "cpu_c", "gpu_c", "fans", "sensors", "Children")):
                     return self.send(200, pcmon.ingest_webhook(data))
@@ -5061,9 +5218,12 @@ def main():
         for pfile in glob.glob(os.path.join(PROJECTS, "*.json")):
             with contextlib.suppress(OSError, ValueError):
                 with open(pfile, encoding="utf-8") as pf:
-                    if project_has_pcmon(json.load(pf)):
+                    proj_d = json.load(pf)
+                    if project_has_pcmon(proj_d):
                         pcmon.set(True)
-                        break
+                    if project_has_agent(proj_d):
+                        t = proj_d.get("target") if isinstance(proj_d.get("target"), dict) else {}
+                        agent_link.set(on=True, port=t.get("port") or "")
     print(f"PopkaStudio: http://localhost:{PORT}  (Ctrl+C — stop)", flush=True)
     try:
         server.serve_forever()
