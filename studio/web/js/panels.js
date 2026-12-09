@@ -140,6 +140,7 @@ const ICON = {
   recorder: '<svg viewBox="0 0 16 16"><rect x="5.8" y="1.8" width="4.4" height="7.6" rx="2.2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2"/></svg>',
   // Pomodoro: a ring with a part of it gone, a hand
   pomodoro: '<svg viewBox="0 0 16 16"><path d="M8 2.2a5.8 5.8 0 1 1-5.4 3.7"/><path d="M8 5v3l2 1.4M6.6 1.4h2.8"/></svg>',
+  pcmon: '<svg viewBox="0 0 16 16"><path d="M2.6 11.4a6 6 0 1 1 10.8 0"/><path d="M8 9.2 11 6.2"/><circle cx="8" cy="9.4" r="1.2"/></svg>',
   // Vacuum: a robot vacuum seen from above — its body, the lidar, the bumper's slit
   vacuum: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="6" r="1.8"/><path d="M5.6 10.6h4.8"/></svg>',
   // The Tools shelf: a wrench
@@ -237,7 +238,7 @@ const SHELVES = {
     { name: 'Media', icon: 'music', items: ['music', 'recorder', 'radio', 'video'] },
     { name: 'Info', icon: 'info', items: ['wxscreen', 'stepscreen'] },
     { name: 'Games', icon: 'games', items: ['snkdots', 'snkspace', 'snkiso'] },  // (in the Games gallery: toGames)
-    { name: 'Tools', icon: 'tools', items: ['pomodoro', 'vacuum'] },  // (Pomodoro: every board's — a rectangle's in its shorter side's square)
+    { name: 'Tools', icon: 'tools', items: ['pomodoro', 'vacuum', 'pcmon'] },  // (Pomodoro & PC Monitor: every board's)
   ],
 };
 // A face part or piece not put in a category yet (a new one) — in "More" at the end of Face, never lost

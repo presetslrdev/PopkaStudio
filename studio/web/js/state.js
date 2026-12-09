@@ -48,6 +48,7 @@ export const KINDS = {
   // Phone (phone.h; web/mockups/watch206-connect.html take E, 2 Dec 2026): pairing with the phone app — the boards with
   // System → App; its card comes to the gallery when App is turned on (panels.js)
   phone: { group: 'section', fixed: true, round: true, name: 'Phone', sub: 'Pair the watch with the PopkaWatch app, see whether the phone is linked, Unpair' },
+  pcmon: { group: 'section', fixed: true, round: true, name: 'PC Monitor', sub: 'Real-time PC CPU/GPU temperatures and fan speeds over USB Serial (PhoneBox / LibreHardwareMonitor)' },
   // Vacuum (vacuum.h; web/mockups/watch206-vacuum2.html 6A and 9A, 30 Nov 2026): the 2.06's — wide, and upright since 2 Dec
   // (watch206-vacuum-tall.html layout 4; Pages only); the round boards' since 2 Dec (round-vacuum.html layout 3)
   vacuum: { group: 'section', fixed: true, name: 'Vacuum', sub: 'A robot vacuum: its status and a slider Mop · Dock · Vacuum', look: 'pages',
@@ -360,7 +361,7 @@ export const clockLook = (l) => CLOCK_LOOKS.find(([k]) => k === l.look) || CLOCK
 export const DEVS = [['cpu', 'Processor'], ['mem', 'Memory'], ['bat', 'Battery'], ['temp', 'Temperature'], ['snd', 'Sound'], ['mot', 'Motion']];
 export const KIND_INDEX = { date: 0, clock: 1, weather: 2, arc: 3, city: 4, wxicon: 5, wxtemp: 6, wxhilo: 7, hourly: 8, dots: 9, title: 10, card: 11, edge: 12, scroll: 13, steps: 14, stars: 15, feels: 17, display: 18, battery: 19, stnum: 20, stcap: 21, stfoot: 22, stchart: 23, curve: 24, stepring: 25, weekarc: 26, infoline: 27, forecast: 28, dateframe: 29, dotclock: 30, music: 31, recorder: 32, snkdots: 33, snkspace: 34, snkiso: 35, batring: 36, parrot: 37, devcard: 38, device: 39, charge: 40, video: 41, shade: 42, sclock: 43, radio: 44,
   rtime: 45, rname: 46, rsong: 47, rbtn: 48, rline: 49, rrays: 50, rplay: 51, rbrowse: 52, rfolder: 53, rvolume: 54,
-  wxdigits: 55, wxcurve: 56, wxbaro: 57, wxwear: 58, wxbuddy: 59, wxpixel: 60, wxweek: 61, pomodoro: 62, agent: 63, morph: 64, flow: 65, shift: 66, fpart: 67, vacuum: 68, vpart: 69, phone: 70, presence: 71 };
+  wxdigits: 55, wxcurve: 56, wxbaro: 57, wxwear: 58, wxbuddy: 59, wxpixel: 60, wxweek: 61, pomodoro: 62, agent: 63, morph: 64, flow: 65, shift: 66, fpart: 67, vacuum: 68, vpart: 69, phone: 70, presence: 71, pcmon: 72 };
 export const WXW = ['wxdigits', 'wxcurve', 'wxbaro', 'wxwear', 'wxbuddy', 'wxpixel', 'wxweek'];  // the weather widgets
 // Their layouts on the 7-inch board (studio.py WXLOOKS — the same names, in the same order: wxwidgets.h p3;
 // web/mockups/weather-widgets-rect.html 1A; 2A, 2B; 3A, 3B; 4A, 4B; 5A, 5B; 6A, 6B; 7A, 7B). A third element true — a
@@ -967,6 +968,7 @@ export const SECTIONS = {
   pomodoro: { text: 'Pomodoro', subtitle: 'focus timer', icon: 'stopwatch', color: '#FF6B4A' },
   vacuum: { text: 'Vacuum', subtitle: 'robot vacuum', icon: 'house', color: '#FFB547' },
   phone: { text: 'Phone', subtitle: 'pair and status', icon: 'phone', color: '#7FD49B' },
+  pcmon: { text: 'PC Monitor', subtitle: 'CPU · GPU · Fans', icon: 'gauge', color: '#6DD58C' },
   video: { text: 'Video', subtitle: 'clips from the card', icon: 'play', color: '#8FB6FF' },
   radio: { text: 'Radio', subtitle: 'stations of the world', icon: 'radio', color: '#FF8A3D' },
   snkdots: { text: 'Dot Snake', subtitle: 'LED matrix', icon: 'gamepad', color: '#FFF8EE' },
