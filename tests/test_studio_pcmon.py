@@ -11,7 +11,7 @@ import studio  # noqa: E402
 
 class TestStudioPcMon(unittest.TestCase):
     def test_kind_and_fonts_registered(self):
-        self.assertEqual(studio.KINDS.get("pcmon"), 72)
+        self.assertEqual(studio.KINDS.get("pcmon"), 77)
         self.assertIn("pcmon", studio.DEFAULTS)
         self.assertIn("pcmon", studio.ROUND_APP_FONTS)
         self.assertIn("pcmon", studio.RECT_APP_FONTS)

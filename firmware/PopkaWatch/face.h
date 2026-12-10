@@ -132,6 +132,11 @@ enum : uint8_t {
                 // its colors and font — the screen's Vacuum draws it (vacuum.h VP_*); itself it draws nothing
   FL_PHONE,     // Phone: pairing with the phone app, a screen of its own (settings.h, phone.h; only with System → App)
   FL_PRESENCE,  // who is home: two people, Bedroom / Kitchen / Living room / Away, a look of three (presence.h; the square)
+  FL_WFACE,     // a watch face's part — the weather, the date, the battery, a clock; which — p2 (wface.h; the 2.06)
+  FL_AODSET,    // Always On's settings on the watch: a screen of its own (settings.h, aodset.h; the 2.06)
+  FL_TALK,      // Agent: hold a finger on the face — ask, the answer comes (talk.h; the 2.06's home)
+  FL_WLINK,     // Watch: the room receiver finds the watch and keeps it, a screen of its own (settings.h, wlink.h; the 4B)
+  FL_THEMESET,  // Theme's switch and schedule on the watch: a screen of its own (settings.h, themeset.h; the 2.06)
   FL_PCMON      // PC Monitor: CPU/GPU temperatures and fan speeds over USB Serial (settings.h, pcmon.h)
 };
 static inline bool fl_wxw(uint8_t k) {  // a weather widget (wxwidgets.h)
@@ -163,6 +168,27 @@ static inline bool fl_rpart(uint8_t k) {  // a part of the Radio's main screen
 #define HAS_PRESENCE 1
 #else
 #define HAS_PRESENCE 0
+#endif
+// Watch face parts (wface.h): in a firmware whose project has one (FN_WFACE, config.h), always in a rectangular watch's
+// page (its fonts are the watch's: WATCH_APP_FONTS)
+#if (defined(HALO_WATCH) || defined(HALO_WATCH_WIDE)) && (defined(__EMSCRIPTEN__) || (defined(FN_WFACE) && FN_WFACE))
+#define HAS_WFACE 1
+#else
+#define HAS_WFACE 0
+#endif
+// Agent (talk.h): in a firmware whose project has it (FN_TALK, config.h), always in a rectangular watch's page (its
+// fonts are the watch's: WATCH_APP_FONTS)
+// (and the square 4B on the wall since 7 Dec 2026 — the watch's look one to one; over Wi-Fi: agentnet.h)
+#if (defined(HALO_WATCH) || defined(HALO_WATCH_WIDE) || defined(HALO_SQUARE)) && (defined(__EMSCRIPTEN__) || (defined(FN_TALK) && FN_TALK))
+#define HAS_TALK 1
+#else
+#define HAS_TALK 0
+#endif
+// The Agent over Wi-Fi (agentnet.h): the square with Wi-Fi — the Mac's relay hears, answers and speaks
+#if HAS_TALK && defined(HALO_SQUARE) && defined(FN_WIFI) && FN_WIFI && !defined(__EMSCRIPTEN__)
+#define HAS_AGENT_NET 1
+#else
+#define HAS_AGENT_NET 0
 #endif
 // Dot morph (morph.h): in a firmware whose project has it (FN_MORPH, config.h), always in the editor's page
 #if defined(__EMSCRIPTEN__) || (defined(FN_MORPH) && FN_MORPH)
@@ -273,6 +299,9 @@ struct FaceRun {
 #endif
 #if HAS_PRESENCE
   struct PrRun *pr;        // who is home: its items, the rooms' words (presence.h; in PSRAM)
+#endif
+#if HAS_WFACE
+  struct WfRun *wf;        // a watch face's part: its items (wface.h; in PSRAM)
 #endif
 #if HAS_MORPH
   struct MoRun *mo;        // Dot morph: its dots, its two pictures, its masks (morph.h; in PSRAM)
@@ -500,8 +529,14 @@ static bool face_over_others(const FaceScreen &S, int i);  // (below: does a lay
 #if HAS_PRESENCE
 #include "presence.h"    // who is home
 #endif
+#if HAS_WFACE
+#include "wface.h"       // watch face parts
+#endif
 #if HAS_MORPH
 #include "morph.h"       // Dot morph
+#endif
+#if HAS_TALK
+#include "talk.h"        // Agent: ask on the face
 #endif
 #if HAS_FLOW
 #include "flow.h"        // Dot flow
@@ -601,6 +636,15 @@ static inline bool fl_section(uint8_t k) {
 #if HAS_PHONE
          || k == FL_PHONE
 #endif
+#if HAS_WLINK
+         || k == FL_WLINK
+#endif
+#if HAS_AODSET
+         || k == FL_AODSET
+#endif
+#if HAS_THEMESET
+         || k == FL_THEMESET
+#endif
 #if HAS_PCMON
          || k == FL_PCMON
 #endif
@@ -625,6 +669,9 @@ static void face_layer_clear(FaceRun &R) {
 #endif
 #if HAS_PRESENCE
   pr_layer_free(R);
+#endif
+#if HAS_WFACE
+  wf_layer_free(R);
 #endif
 #if HAS_MORPH
   mo_layer_free(R);
@@ -674,11 +721,17 @@ static void face_layer_build(const FaceScreen &S, int i) {
 #if HAS_PRESENCE
   if (L.kind == FL_PRESENCE) return pr_layer_build(S, i);
 #endif
+#if HAS_WFACE
+  if (L.kind == FL_WFACE) return wf_layer_build(S, i);
+#endif
 #if HAS_MORPH
   if (L.kind == FL_MORPH) return mo_layer_build(S, i);
 #endif
 #if HAS_FLOW
   if (L.kind == FL_FLOW) return fw_layer_build(S, i);
+#endif
+#if HAS_TALK
+  if (L.kind == FL_TALK) return tk_layer_build(S, i);
 #endif
 #if HAS_SHIFT
   if (L.kind == FL_SHIFT) return sf_layer_build(S, i);
@@ -737,6 +790,9 @@ static bool face_layer_rebuild(const FaceLayer &was, const FaceLayer &L) {
 #if HAS_PRESENCE
   if (L.kind == FL_PRESENCE && was.p2 != L.p2) return true;  // (another look)
 #endif
+#if HAS_WFACE
+  if (L.kind == FL_WFACE && was.p2 != L.p2) return true;  // (another part)
+#endif
 #if HAS_MORPH
   // (Dot morph takes its numbers as they come — a picture, a size, a palette: its dots fly, nothing built again; only
   // its fonts)
@@ -786,6 +842,9 @@ static void face_build() {
 #if HAS_MORPH
   halo_command("morph", mo_command);  // morph orb|clock|…|next, say <text>, swirl|…, stat — every Dot morph (morph.h)
 #endif
+#if HAS_TALK
+  halo_command("talk", tk_command);  // talk hold | up | tap | stat — the Agent on the face (talk.h)
+#endif
 #if HAS_FLOW
   halo_command("flow", fw_command);  // flow face N|down|up|left|right|tap|hold|refill|stat — every Dot flow (flow.h)
 #endif
@@ -809,6 +868,9 @@ static void face_tick(float dt) {
 #endif
 #if HAS_SHIFT
   if (face_scr_n > 0) sf_input(face_scr[0]);  // (Liquid / Focus: the same)
+#endif
+#if HAS_TALK
+  tk_tick(dt);  // (Agent: a finger held on the face — before Halo's navigation takes it)
 #endif
   if (fc_cmd_wx != -1) face_weather(fc_cmd_wx < 0 ? -1 : fc_cmd_wx), fc_cmd_wx = -1;
   if (fc_cmd_demo) face_demo(), fc_cmd_demo = false;
@@ -874,6 +936,9 @@ static void screen_layout(int s, const HaloView &v) {
 #endif
   if (s < 0 || s >= face_scr_n) return;
   FaceScreen &S = face_scr[s];
+#if HAS_TALK
+  if (s == 0 && tk_away()) tk_layout(S, -1, 1, HaloView());  // (the Agent on a screen of its own: over the home all the same)
+#endif
 #if HAS_SHADE
   const HaloView v = shade_under(s, S, v_in);  // (the rest under the panel: dimmed)
   const HaloView &v_all = v;
@@ -971,6 +1036,12 @@ static void screen_layout(int s, const HaloView &v) {
       continue;
     }
 #endif
+#if HAS_WFACE
+    if (L.kind == FL_WFACE) {
+      wf_layout(S, i, L.hidden ? 0 : 1, v);
+      continue;
+    }
+#endif
 #if HAS_MORPH
     if (L.kind == FL_MORPH) {
       mo_layout(S, i, L.hidden ? 0 : 1, v);
@@ -980,6 +1051,12 @@ static void screen_layout(int s, const HaloView &v) {
 #if HAS_FLOW
     if (L.kind == FL_FLOW) {
       fw_layout(S, i, L.hidden ? 0 : 1, v);
+      continue;
+    }
+#endif
+#if HAS_TALK
+    if (L.kind == FL_TALK) {
+      if (!L.hidden) tk_layout(S, i, 1, v);
       continue;
     }
 #endif
@@ -1092,6 +1169,9 @@ static void screen_layout(int s, const HaloView &v) {
 static void screen_draw(int s) {
   if (s < 0 || s >= face_scr_n) return;
   const FaceScreen &S = face_scr[s];
+#if HAS_TALK
+  if (!S.n && s == 0 && tk_away()) return tk_draw(S, tk_layer);  // (an empty home: only the Agent over it)
+#endif
   if (!S.n) {
     if (s > 0 && S.name) halo_item_draw(S.name_it);
     return;
@@ -1104,6 +1184,16 @@ static void screen_draw(int s) {
   const bool seen = true;
 #endif
   bool paged = false;
+#if HAS_TALK
+  // Agent over the face: drawn after every layer; once the face has faded out whole — only it. Its layer on the home,
+  // or on the studio's Agent screen (then over the home all the same; that screen pinned — its page, still)
+  int talk_i = -1;
+  for (int i = 0; s == 0 && i < S.n; i++)
+    if (S.layers[i].kind == FL_TALK && !S.layers[i].hidden) talk_i = i;
+  if (talk_i < 0 && ((s == 0 && tk_away()) || (tk_pose >= 0 && &S == tk_scr && tk_alive()))) talk_i = tk_layer;
+  if (talk_i >= 0 && (tk_covers() || tk_replay())) return tk_draw(S, talk_i);  // (gone, or kept in tk_snap)
+  const uint32_t talk_t0 = micros();
+#endif
   for (int i = 0; seen && i < S.n; i++) {
     const FaceLayer &L = S.layers[i];
     const FaceRun &R = S.run[i];
@@ -1160,6 +1250,10 @@ static void screen_draw(int s) {
     } else if (L.kind == FL_PRESENCE) {
       pr_draw(S, i);
 #endif
+#if HAS_WFACE
+    } else if (L.kind == FL_WFACE) {
+      wf_draw(S, i);
+#endif
 #if HAS_MORPH
     } else if (L.kind == FL_MORPH) {
       mo_draw(S, i);
@@ -1167,6 +1261,9 @@ static void screen_draw(int s) {
 #if HAS_FLOW
     } else if (L.kind == FL_FLOW) {
       fw_draw(S, i);
+#endif
+#if HAS_TALK
+    } else if (L.kind == FL_TALK) {  // (over everything: below)
 #endif
 #if HAS_SHIFT
     } else if (L.kind == FL_SHIFT) {
@@ -1200,6 +1297,10 @@ static void screen_draw(int s) {
 #if HAS_SHADE
   hb = band;
   if (shade) shade_draw();
+#endif
+#if HAS_TALK
+  if (talk_i >= 0) tk_note(0, micros() - talk_t0);
+  if (talk_i >= 0) tk_draw(S, talk_i);
 #endif
 }
 
@@ -1247,6 +1348,9 @@ static void screen_update(int s, float dt, int depth) {
   settings_update(S, dt);
 #ifndef HALO_ROUND
   dv_rect_update(S, dt);
+#endif
+#ifdef CH_RESTART
+  ch_rs_update(S);  // (Power's Restart pill, held — device.h)
 #endif
 #if HAS_AGENT
   ag_tap(S);  // (an agent without a link: its next mood)
@@ -1385,8 +1489,14 @@ static void gallery_tick() {
   nav_scr[d + 1] = to, nav_stub[d + 1] = L->text;
   // The gesture to the face from it: one that pages — up from the bottom edge (as Weather), others — both (as Settings)
   // (on a rectangle lib/Halo opens it with Material's shared axis X: halo_nav.cpp)
+#if defined(HALO_WATCH) || defined(HALO_WATCH_WIDE)
+  // (a watch, 8 Dec 2026, the user: Weather leaves to the face by a swipe down from the top edge too, as the others —
+  // its pages turn sideways, so the top edge is free)
+  const HaloScreen lv = level(d + 1, HALO_HOME_BOTH);
+#else
   const HaloScreen lv = level(d + 1, to >= 0 && (screen_paged(face_scr[to]) || screen_pages(face_scr[to]) > 1) ? HALO_HOME_UP
                                                                                                         : HALO_HOME_BOTH);
+#endif
   halo_nav_open(lv);
 }
 
